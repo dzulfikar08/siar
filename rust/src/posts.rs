@@ -281,6 +281,7 @@ pub fn calendar_data(from: i64, to: i64) -> Result<Value> {
                         .set("text", text)
                         .set("media", calendar_media(c, &ids)?)
                         .set("options", options)
+                        .opt("max_chars", platforms::get(platform).ok().and_then(|pl| pl.limits()["maxChars"].as_i64()))
                         .opt("url", t.remote_url.clone())
                         .opt("error", t.error.clone())
                         .opt("published_at", t.published_at.map(iso))
@@ -293,6 +294,8 @@ pub fn calendar_data(from: i64, to: i64) -> Result<Value> {
                     .set("status", p.status.clone())
                     .set("at", iso(p.scheduled_at.unwrap_or(p.created_at)))
                     .set("scheduled", p.scheduled_at.is_some())
+                    .opt("product", p.product.clone())
+                    .opt("campaign", p.campaign.clone())
                     .set("targets", ts)
                     .build(),
             );

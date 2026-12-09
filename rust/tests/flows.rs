@@ -606,5 +606,14 @@ fn core_and_engage_flows() {
     assert_eq!(call("get_post", json!({ "post_id": k2 })).unwrap()["status"], "cancelled");
     call("cancel_post", json!({ "post_id": u1 })).unwrap();
 
+    // the /app calendar data carries the labels and the platform's character limit
+    let cal = siar::posts::calendar_data(0, now() + 90 * 86_400_000).unwrap();
+    let k = cal["posts"].as_array().unwrap().iter().find(|p| p["id"] == k1.as_str()).unwrap();
+    assert_eq!(k["product"], "kantor");
+    assert_eq!(k["campaign"], "launch");
+    assert_eq!(k["targets"][0]["max_chars"], 500);
+    let u = cal["posts"].as_array().unwrap().iter().find(|p| p["id"] == u1.as_str()).unwrap();
+    assert!(u.get("product").is_none());
+
     let _ = std::fs::remove_dir_all(&dir);
 }
