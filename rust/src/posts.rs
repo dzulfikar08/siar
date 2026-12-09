@@ -42,6 +42,17 @@ impl PostInput<'_> {
     }
 }
 
+/// A product or campaign label: trimmed, lower case, empty means none.
+fn label(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        other => {
+            let t = js_string(other).trim().to_lowercase();
+            if t.is_empty() { None } else { Some(t) }
+        }
+    }
+}
+
 fn empty_obj() -> Value {
     Value::Object(Map::new())
 }
@@ -179,11 +190,13 @@ pub fn create_post(input: &Value, status: &str, at: Option<i64>, force: bool) ->
     if let Some(i) = &idea_id {
         get_idea(i)?;
     }
+    let product = input.get("product").and_then(label);
+    let campaign = input.get("campaign").and_then(label);
     let targets = norm_targets(input)?;
     db::tx(false, |c| {
         c.execute(
-            "INSERT INTO posts (id, status, content, media, options, scheduled_at, created_at, updated_at, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            params![id, status, pi.content(), pi.media_json(), pi.options_json(), at, ts, ts, idea_id],
+            "INSERT INTO posts (id, status, content, media, options, scheduled_at, created_at, updated_at, idea_id, product, campaign) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![id, status, pi.content(), pi.media_json(), pi.options_json(), at, ts, ts, idea_id, product, campaign],
         )?;
         insert_targets(c, &id, &targets, at)
     })?;
@@ -369,14 +382,47 @@ fn post_json(p: &PostRow, targets: &[TargetWithAccount]) -> Value {
         .set("options", json_or(Some(&p.options), empty_obj()))
         .set("scheduled_at", p.scheduled_at.filter(|x| *x != 0).map(iso))
         .opt("idea_id", p.idea_id.clone())
+        .opt("product", p.product.clone())
+        .opt("campaign", p.campaign.clone())
         .set("created_at", iso(p.created_at))
         .set("targets", targets)
         .build()
 }
 
-pub fn list_posts(status: Option<String>, from: Option<i64>, to: Option<i64>, account_id: Option<String>, limit: Option<i64>) -> Result<Value> {
+/// Filters shared by list_posts and bulk_posts.
+#[derive(Default)]
+pub struct PostFilter {
+    pub status: Option<String>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub account_id: Option<String>,
+    pub product: Option<String>,
+    pub campaign: Option<String>,
+    pub limit: Option<i64>,
+    /// Keep the whole text instead of the 200-character preview.
+    pub full: bool,
+}
+
+pub fn list_posts(f: PostFilter) -> Result<Value> {
+    let PostFilter { status, from, to, account_id, product, campaign, limit, full } = f;
     let mut wh: Vec<&str> = vec![];
     let mut args: Vec<rusqlite::types::Value> = vec![];
+    if let Some(p) = product.as_ref().and_then(|v| label(&Value::String(v.clone()))) {
+        if p == "none" {
+            wh.push("p.product IS NULL");
+        } else {
+            wh.push("p.product = ?");
+            args.push(p.into());
+        }
+    }
+    if let Some(c) = campaign.as_ref().and_then(|v| label(&Value::String(v.clone()))) {
+        if c == "none" {
+            wh.push("p.campaign IS NULL");
+        } else {
+            wh.push("p.campaign = ?");
+            args.push(c.into());
+        }
+    }
     if let Some(s) = status.filter(|s| !s.is_empty()) {
         wh.push("p.status = ?");
         args.push(s.into());
@@ -393,7 +439,7 @@ pub fn list_posts(status: Option<String>, from: Option<i64>, to: Option<i64>, ac
         wh.push("EXISTS (SELECT 1 FROM targets t WHERE t.post_id = p.id AND t.account_id = ?)");
         args.push(get_account(&a)?.id.into());
     }
-    args.push(limit.unwrap_or(50).into());
+    args.push(limit.unwrap_or(if full { 200 } else { 50 }).into());
     let w = if wh.is_empty() {
         String::new()
     } else {
@@ -431,7 +477,7 @@ pub fn list_posts(status: Option<String>, from: Option<i64>, to: Option<i64>, ac
     for post in &posts {
         let mine: Vec<_> = targets.iter().filter(|t| t.0.post_id == post.id).cloned().collect();
         let mut p = post_json(post, &mine);
-        if let Some(Value::String(content)) = p.get_mut("content") {
+        if let (false, Some(Value::String(content))) = (full, p.get_mut("content")) {
             let units: Vec<u16> = content.encode_utf16().collect();
             if units.len() > 200 {
                 *content = format!("{}…", String::from_utf16_lossy(&units[..200]));
@@ -440,6 +486,65 @@ pub fn list_posts(status: Option<String>, from: Option<i64>, to: Option<i64>, ac
         out.push(p);
     }
     Ok(Value::Array(out))
+}
+
+/// Change many posts at once: everything matching the filter goes back to draft or is cancelled.
+/// `dry_run` (the default in the tool) only lists what would change.
+pub fn bulk_posts(f: PostFilter, action: &str, dry_run: bool) -> Result<Value> {
+    if !["draft", "cancel"].contains(&action) {
+        bail!("action must be draft or cancel");
+    }
+    if f.product.is_none() && f.campaign.is_none() && f.account_id.is_none() && f.from.is_none() && f.to.is_none() {
+        bail!("Give at least one of product, campaign, account_id, from or to, so a bulk change never matches every post");
+    }
+    // Only posts that have not gone out can change; with no status given, match scheduled ones.
+    let status = f.status.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "scheduled".into());
+    if !["draft", "scheduled", "failed"].contains(&status.as_str()) {
+        bail!("status must be draft, scheduled or failed for a bulk change");
+    }
+    let found = list_posts(PostFilter { status: Some(status), limit: Some(500), ..f })?;
+    let mut matched = vec![];
+    let mut changed = vec![];
+    let mut skipped = vec![];
+    for p in found.as_array().cloned().unwrap_or_default() {
+        let id = js_string(&p["id"]);
+        let st = js_string(&p["status"]);
+        let preview: String = js_string(&p["content"]).chars().take(60).collect();
+        let accounts: Vec<Value> = p["targets"].as_array().map(|t| t.iter().map(|x| x["account"].clone()).collect()).unwrap_or_default();
+        matched.push(
+            Obj::new()
+                .set("id", id.clone())
+                .set("status", st.clone())
+                .set("scheduled_at", p["scheduled_at"].clone())
+                .set("product", p["product"].clone())
+                .set("campaign", p["campaign"].clone())
+                .set("targets", Value::Array(accounts))
+                .set("preview", preview)
+                .build(),
+        );
+        if dry_run {
+            continue;
+        }
+        let done = match action {
+            "draft" if st == "draft" => {
+                skipped.push(Value::String(format!("{id}: already a draft")));
+                continue;
+            }
+            "draft" => schedule_post(&id, None, false),
+            _ => cancel_post(&id),
+        };
+        match done {
+            Ok(_) => changed.push(Value::String(id)),
+            Err(e) => skipped.push(Value::String(format!("{id}: {e}"))),
+        }
+    }
+    Ok(Obj::new()
+        .set("dry_run", dry_run)
+        .set("action", action)
+        .set("matched", Value::Array(matched))
+        .set("changed", Value::Array(changed))
+        .set("skipped", Value::Array(skipped))
+        .build())
 }
 
 pub fn update_post(id: &str, patch: &Value, scheduled_at: Option<Option<i64>>) -> Result<Value> {
@@ -467,10 +572,19 @@ pub fn update_post(id: &str, patch: &Value, scheduled_at: Option<Option<i64>>) -
     } else {
         None
     };
+    // A key that is present sets the label; null or "" clears it. Absent keeps it.
+    let product = match patch.get("product") {
+        Some(v) => label(v),
+        None => p.product.clone(),
+    };
+    let campaign = match patch.get("campaign") {
+        Some(v) => label(v),
+        None => p.campaign.clone(),
+    };
     db::tx(false, |c| {
         c.execute(
-            "UPDATE posts SET content = ?, media = ?, options = ?, updated_at = ? WHERE id = ?",
-            params![content, media, options, now(), id],
+            "UPDATE posts SET content = ?, media = ?, options = ?, product = ?, campaign = ?, updated_at = ? WHERE id = ?",
+            params![content, media, options, product, campaign, now(), id],
         )?;
         if let Some(ts) = &new_targets {
             c.execute("DELETE FROM targets WHERE post_id = ? AND status != 'published'", [id])?;

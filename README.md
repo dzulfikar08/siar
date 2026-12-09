@@ -22,7 +22,7 @@ siar is young (November 2026) and runs one production instance. Tested against l
 - **Threads**: connect, publish.
 - **LinkedIn profile**: connect, publish (text, images, video).
 - **Instagram** (Unified Login): connect, account insights; publishing is scheduled but not yet verified live.
-- **YouTube**: connect, read channel data. Google keeps API uploads private until your project passes the YouTube API audit.
+- **YouTube**: connect, read channel data. uploads, including scheduled ones, take the privacy you choose (since 2 Nov 2026 Google no longer forces unaudited projects to private).
 - **LinkedIn Company Page**: code complete, waiting on LinkedIn's Community Management API approval.
 
 Everything else in the table below is implemented from the platforms' API docs and covered by unit tests against fakes, but **untested live**. Reports and fixes are welcome.
@@ -57,7 +57,8 @@ Medium stopped issuing integration tokens; existing ones still work.
 
 ## Tools (51)
 
-- **Posting:** `list_platforms`, `connect_account`, `list_accounts`, `check_account`, `disconnect_account`, `account_info`, `stage_media`, `list_media`, `delete_media`, `validate_post`, `create_draft`, `schedule_post`, `publish_now`, `update_post`, `list_posts`, `get_post`, `retry_post`, `cancel_post`, `delete_post`, `delete_published`, `get_publishing_limits`, `status`
+- **Posting:** `list_platforms`, `connect_account`, `list_accounts`, `check_account`, `disconnect_account`, `account_info`, `stage_media`, `list_media`, `delete_media`, `validate_post`, `create_draft`, `schedule_post`, `publish_now`, `update_post`, `list_posts`, `get_post`, `retry_post`, `cancel_post`, `bulk_posts`, `delete_post`, `delete_published`, `get_publishing_limits`, `status`
+- **Labels and bulk changes:** every post can carry an internal `product` and `campaign` label (never published; set on `create_draft`, `schedule_post` or `update_post`, lower case). `list_posts` filters by them (`none` = unlabelled) and `full: true` returns whole texts instead of 200-character previews. `update_post` with `at: null` puts a scheduled post back to a draft. `bulk_posts` drafts or cancels everything matching a product, campaign, account or time window; it is a dry run unless you pass `dry_run: false`.
 - **Numbers:** `post_analytics`, `post_performance` (x usual), `post_metric_history`, `account_analytics`, `list_account_posts` (includes posts made in the app), `list_stories`, `best_times`
 - **Comments** (Instagram, Threads, Facebook, YouTube): `list_comments`, `reply_to_comment`, `hide_comment`, `like_comment`, `delete_comment`, `set_comment_status`
 - **Instagram DMs:** `list_conversations`, `get_conversation`, `send_dm` (incl. private replies to comments, link buttons), `get_contact`

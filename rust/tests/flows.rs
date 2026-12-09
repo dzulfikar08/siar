@@ -518,5 +518,79 @@ fn core_and_engage_flows() {
     let got = call("list_ideas", json!({ "tag": "shop" })).unwrap();
     assert_eq!(got[0]["posts"].as_array().unwrap().len(), 1);
 
+    // labels, back to draft, bulk draft and cancel
+    let far = iso(now() + 30 * 86_400_000);
+    let mk = |content: &str, product: Value, campaign: Value| {
+        call(
+            "schedule_post",
+            json!({ "content": content, "targets": [th_id], "at": far, "product": product, "campaign": campaign }),
+        )
+        .unwrap()["post"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let k1 = mk("kantor one", json!(" Kantor "), json!("Launch"));
+    let k2 = mk("kantor two", json!("kantor"), json!("tips"));
+    let v1 = mk("voltrus one", json!("voltrus"), Value::Null);
+    let u1 = mk("no label", Value::Null, Value::Null);
+    let g = call("get_post", json!({ "post_id": k1 })).unwrap();
+    assert_eq!(g["product"], "kantor", "labels are trimmed and lower case");
+    assert_eq!(g["campaign"], "launch");
+    assert!(call("get_post", json!({ "post_id": u1 })).unwrap().get("product").is_none());
+
+    let by_product = call("list_posts", json!({ "product": "kantor", "status": "scheduled" })).unwrap();
+    assert_eq!(by_product.as_array().unwrap().len(), 2);
+    let unlabeled = call("list_posts", json!({ "product": "none", "status": "scheduled" })).unwrap();
+    assert!(unlabeled.as_array().unwrap().iter().any(|p| p["id"] == u1.as_str()));
+    assert!(!unlabeled.as_array().unwrap().iter().any(|p| p["id"] == k1.as_str()));
+    let by_campaign = call("list_posts", json!({ "campaign": "tips" })).unwrap();
+    assert_eq!(by_campaign.as_array().unwrap().len(), 1);
+
+    // full text is not cut to 200 characters
+    let long = call(
+        "schedule_post",
+        json!({ "content": "y".repeat(400), "targets": [th_id], "at": far, "options": { "threads": {} } }),
+    );
+    if let Ok(l) = long {
+        let lid = l["post"]["id"].as_str().unwrap().to_string();
+        let cut = call("list_posts", json!({ "status": "scheduled" })).unwrap();
+        let full = call("list_posts", json!({ "status": "scheduled", "full": true })).unwrap();
+        let len_of = |v: &Value| v.as_array().unwrap().iter().find(|p| p["id"] == lid.as_str()).map(|p| p["content"].as_str().unwrap().chars().count());
+        assert!(len_of(&cut).unwrap() <= 201);
+        assert_eq!(len_of(&full).unwrap(), 400);
+        call("cancel_post", json!({ "post_id": lid })).unwrap();
+    }
+
+    // at: null puts one scheduled post back to a draft, and the label survives
+    let back = call("update_post", json!({ "post_id": v1, "at": Value::Null })).unwrap();
+    assert_eq!(back["post"]["status"], "draft");
+    assert_eq!(back["post"]["product"], "voltrus");
+    assert!(back["post"]["scheduled_at"].is_null());
+    // clearing a label
+    let cleared = call("update_post", json!({ "post_id": v1, "product": "" })).unwrap();
+    assert!(cleared["post"].get("product").is_none());
+
+    // bulk: a filter is required, dry run changes nothing
+    let e = call("bulk_posts", json!({ "action": "cancel" })).unwrap_err();
+    assert!(e.contains("at least one"), "{e}");
+    let dry = call("bulk_posts", json!({ "action": "draft", "product": "kantor" })).unwrap();
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["matched"].as_array().unwrap().len(), 2);
+    assert!(dry["changed"].as_array().unwrap().is_empty());
+    assert_eq!(call("get_post", json!({ "post_id": k1 })).unwrap()["status"], "scheduled");
+    let done = call("bulk_posts", json!({ "action": "draft", "product": "kantor", "dry_run": false })).unwrap();
+    assert_eq!(done["changed"].as_array().unwrap().len(), 2);
+    assert_eq!(call("get_post", json!({ "post_id": k1 })).unwrap()["status"], "draft");
+    assert_eq!(call("get_post", json!({ "post_id": k2 })).unwrap()["status"], "draft");
+    assert_eq!(call("get_post", json!({ "post_id": u1 })).unwrap()["status"], "scheduled", "other posts untouched");
+    // the same filter now finds no scheduled posts; drafts can be cancelled by asking for them
+    let none = call("bulk_posts", json!({ "action": "cancel", "product": "kantor", "dry_run": false })).unwrap();
+    assert!(none["matched"].as_array().unwrap().is_empty());
+    let cancelled = call("bulk_posts", json!({ "action": "cancel", "product": "kantor", "status": "draft", "dry_run": false })).unwrap();
+    assert_eq!(cancelled["changed"].as_array().unwrap().len(), 2);
+    assert_eq!(call("get_post", json!({ "post_id": k2 })).unwrap()["status"], "cancelled");
+    call("cancel_post", json!({ "post_id": u1 })).unwrap();
+
     let _ = std::fs::remove_dir_all(&dir);
 }
