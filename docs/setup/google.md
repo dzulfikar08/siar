@@ -23,18 +23,12 @@ $SIAR_PUBLIC_URL/oauth/google-business/callback
 
 `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. Then `connect_account` platform `youtube`, and pick the channel (a Google account with several channels or brand accounts asks which one).
 
-## 4. The YouTube API audit (uploads are private until it passes)
+## 4. Uploads and the YouTube API audit
 
-Videos uploaded by an unaudited API project are locked to **private**, whatever privacy you request. To publish public or scheduled videos through siar, submit the **YouTube API Services audit and quota extension form** (support.google.com/youtube/contact/yt_api_form). Expect to provide:
+Since 2 November 2026 Google no longer forces uploads from unaudited API projects to private (see the [API revision history](https://developers.google.com/youtube/v3/revision_history), 2 November 2026 entry, which reverses the July 2020 policy). A video takes the privacy you set (`public`, `unlisted` or `private`) and defaults to public; a few creator accounts may still default to private, per YouTube's Help Center. Verified on siar with an unlisted upload on 2026-12-08.
 
-- what the app does and who uses it (for a self-hosted siar: your organisation posting to its own channels);
-- the organisation's legal name, address and website;
-- screenshots or a video of the OAuth flow (choose channel, consent screen, connected result, how to revoke);
-- an architecture or data-flow diagram, and how API data is stored, refreshed and deleted (siar refreshes YouTube statistics and deletes those older than 30 days, per the YouTube API policies);
-- links to the privacy policy and terms.
-
-Review takes days to weeks. Until then, schedule YouTube videos directly in YouTube Studio.
+The audit and quota extension form (support.google.com/youtube/contact/yt_api_form) is now only for asking for more quota. Google closed siar's 2026-11-16 compliance review without a verdict, so that is the form to use if you hit the limit.
 
 ## 5. Quota
 
-The default quota is 10,000 units a day, and uploads are by far the most expensive call (check the current cost per method in Google's quota calculator). The audit form is also where you ask for more.
+The default quota is 10,000 units a day, and uploads are by far the most expensive call (check the current cost per method in Google's quota calculator). The quota request form is where you ask for more.

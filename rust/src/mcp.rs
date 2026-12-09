@@ -177,6 +177,19 @@ fn need_str(args: &Value, k: &str) -> String {
     arg_str(args, k).unwrap_or_else(|| "undefined".into())
 }
 
+fn post_filter(a: &Value) -> Result<posts::PostFilter> {
+    Ok(posts::PostFilter {
+        status: arg_str(a, "status"),
+        from: parse_time(a.get("from"))?,
+        to: parse_time(a.get("to"))?,
+        account_id: arg_str(a, "account_id"),
+        product: arg_str(a, "product").filter(|s| !s.is_empty()),
+        campaign: arg_str(a, "campaign").filter(|s| !s.is_empty()),
+        limit: arg_i64(a, "limit"),
+        full: arg_bool(a, "full").unwrap_or(false),
+    })
+}
+
 fn call_tool(name: &str, a: &Value) -> Result<Value> {
     crate::limits::check_tool(name)?;
     match name {
@@ -227,13 +240,8 @@ fn call_tool(name: &str, a: &Value) -> Result<Value> {
             };
             posts::update_post(&need_str(a, "post_id"), a, at)
         }
-        "list_posts" => posts::list_posts(
-            arg_str(a, "status"),
-            parse_time(a.get("from"))?,
-            parse_time(a.get("to"))?,
-            arg_str(a, "account_id"),
-            arg_i64(a, "limit"),
-        ),
+        "list_posts" => posts::list_posts(post_filter(a)?),
+        "bulk_posts" => posts::bulk_posts(post_filter(a)?, &need_str(a, "action"), arg_bool(a, "dry_run").unwrap_or(true)),
         "get_post" => posts::get_post(&need_str(a, "post_id")),
         "retry_post" => posts::publish_now(&need_str(a, "post_id"), false),
         "cancel_post" => posts::cancel_post(&need_str(a, "post_id")),
@@ -526,7 +534,7 @@ mod tests {
         assert_eq!(old["result"]["protocolVersion"], "2025-06-18");
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 51);
+        assert_eq!(tools.len(), 52);
         for t in tools {
             assert_eq!(t["inputSchema"]["type"], "object");
             assert!(t.get("run").is_none());

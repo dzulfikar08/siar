@@ -319,6 +319,14 @@
     "idea_id": {
      "type": "string",
      "description": "the idea (list_ideas) this post is made from"
+    },
+    "product": {
+     "type": "string",
+     "description": "internal label, never published: which product the post is about, e.g. kantor, voltrus, joyoarto. Empty or null clears it."
+    },
+    "campaign": {
+     "type": "string",
+     "description": "internal label, never published: which campaign or series, e.g. kantor-launch. Empty or null clears it."
     }
    },
    "required": [
@@ -405,6 +413,14 @@
     "idea_id": {
      "type": "string",
      "description": "the idea (list_ideas) this post is made from"
+    },
+    "product": {
+     "type": "string",
+     "description": "internal label, never published: which product the post is about, e.g. kantor, voltrus, joyoarto. Empty or null clears it."
+    },
+    "campaign": {
+     "type": "string",
+     "description": "internal label, never published: which campaign or series, e.g. kantor-launch. Empty or null clears it."
     }
    },
    "required": [
@@ -490,6 +506,14 @@
     "idea_id": {
      "type": "string",
      "description": "the idea (list_ideas) this post is made from"
+    },
+    "product": {
+     "type": "string",
+     "description": "internal label, never published: which product the post is about, e.g. kantor, voltrus, joyoarto. Empty or null clears it."
+    },
+    "campaign": {
+     "type": "string",
+     "description": "internal label, never published: which campaign or series, e.g. kantor-launch. Empty or null clears it."
     }
    },
    "required": [],
@@ -502,7 +526,7 @@
  },
  {
   "name": "update_post",
-  "description": "Edit a draft, scheduled or failed post. Replacing `targets` replaces all unpublished targets. `at` reschedules (null = back to draft).",
+  "description": "Edit a draft, scheduled or failed post. Replacing `targets` replaces all unpublished targets. `at` reschedules (null = back to draft). `product` and `campaign` set the internal labels.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -577,6 +601,14 @@
     "idea_id": {
      "type": "string",
      "description": "the idea (list_ideas) this post is made from"
+    },
+    "product": {
+     "type": "string",
+     "description": "internal label, never published: which product the post is about, e.g. kantor, voltrus, joyoarto. Empty or null clears it."
+    },
+    "campaign": {
+     "type": "string",
+     "description": "internal label, never published: which campaign or series, e.g. kantor-launch. Empty or null clears it."
     }
    },
    "required": [
@@ -587,7 +619,7 @@
  },
  {
   "name": "list_posts",
-  "description": "Posts in a time window (by scheduled or created time), newest first. Use it as the calendar.",
+  "description": "Posts in a time window (by scheduled or created time), newest first. Use it as the calendar. Filter by product or campaign (\"none\" = unlabelled). Text is cut to 200 characters unless full is true.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -609,6 +641,18 @@
     },
     "limit": {
      "type": "number"
+    },
+    "product": {
+     "type": "string",
+     "description": "only posts with this product label (\"none\" = no label)"
+    },
+    "campaign": {
+     "type": "string",
+     "description": "only posts with this campaign label (\"none\" = no label)"
+    },
+    "full": {
+     "type": "boolean",
+     "description": "return the whole text of each post (default limit then 200 posts)"
     }
    },
    "required": [],
@@ -671,6 +715,55 @@
    },
    "required": [
     "post_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "bulk_posts",
+  "description": "Turn many scheduled posts back into drafts, or cancel them, in one call, chosen by product, campaign, account or time window. dry_run defaults to true: it only lists what would change, so show that list to the user first, then call again with dry_run false. Only draft, scheduled and failed posts can change; with no status it matches scheduled ones.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "draft",
+      "cancel"
+     ],
+     "description": "draft = unschedule back to a draft; cancel = stop them"
+    },
+    "product": {
+     "type": "string",
+     "description": "product label (\"none\" = unlabelled)"
+    },
+    "campaign": {
+     "type": "string",
+     "description": "campaign label (\"none\" = unlabelled)"
+    },
+    "account_id": {
+     "type": "string",
+     "description": "only posts targeting this account"
+    },
+    "status": {
+     "type": "string",
+     "description": "draft | scheduled | failed (default scheduled)"
+    },
+    "from": {
+     "type": "string",
+     "description": "ISO time with offset"
+    },
+    "to": {
+     "type": "string",
+     "description": "ISO time with offset"
+    },
+    "dry_run": {
+     "type": "boolean",
+     "description": "default true: list only"
+    }
+   },
+   "required": [
+    "action"
    ],
    "additionalProperties": false
   }

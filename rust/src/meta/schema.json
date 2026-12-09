@@ -72,7 +72,12 @@
  {
   "type": "table",
   "name": "posts",
-  "sql": "CREATE TABLE posts (\n     id TEXT PRIMARY KEY,\n     status TEXT NOT NULL,\n     content TEXT NOT NULL,\n     media TEXT NOT NULL DEFAULT '[]',\n     options TEXT NOT NULL DEFAULT '{}',\n     scheduled_at INTEGER,\n     created_at INTEGER NOT NULL,\n     updated_at INTEGER NOT NULL\n   , idea_id TEXT REFERENCES ideas(id) ON DELETE SET NULL)"
+  "sql": "CREATE TABLE posts (\n     id TEXT PRIMARY KEY,\n     status TEXT NOT NULL,\n     content TEXT NOT NULL,\n     media TEXT NOT NULL DEFAULT '[]',\n     options TEXT NOT NULL DEFAULT '{}',\n     scheduled_at INTEGER,\n     created_at INTEGER NOT NULL,\n     updated_at INTEGER NOT NULL\n   , idea_id TEXT REFERENCES ideas(id) ON DELETE SET NULL, product TEXT, campaign TEXT)"
+ },
+ {
+  "type": "index",
+  "name": "posts_product",
+  "sql": "CREATE INDEX posts_product ON posts (product, campaign)"
  },
  {
   "type": "index",

@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::util::Result;
 
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     "CREATE TABLE accounts (
      id TEXT PRIMARY KEY,
      platform TEXT NOT NULL,
@@ -152,6 +152,10 @@ const MIGRATIONS: [&str; 2] = [
      created_at INTEGER NOT NULL
    );
    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    // 3: product and campaign labels on posts, for bulk list, draft and cancel
+    "ALTER TABLE posts ADD COLUMN product TEXT;
+   ALTER TABLE posts ADD COLUMN campaign TEXT;
+   CREATE INDEX posts_product ON posts (product, campaign);",
 ];
 
 static DB: OnceLock<Mutex<Connection>> = OnceLock::new();
@@ -300,10 +304,12 @@ pub struct PostRow {
     pub scheduled_at: Option<i64>,
     pub created_at: i64,
     pub idea_id: Option<String>,
+    pub product: Option<String>,
+    pub campaign: Option<String>,
 }
 
 impl PostRow {
-    pub const COLS: &'static str = "id, status, content, media, options, scheduled_at, created_at, idea_id";
+    pub const COLS: &'static str = "id, status, content, media, options, scheduled_at, created_at, idea_id, product, campaign";
     pub fn from(r: &Row) -> rusqlite::Result<Self> {
         Ok(PostRow {
             id: r.get(0)?,
@@ -314,6 +320,8 @@ impl PostRow {
             scheduled_at: r.get(5)?,
             created_at: r.get(6)?,
             idea_id: r.get(7)?,
+            product: r.get(8)?,
+            campaign: r.get(9)?,
         })
     }
 }
@@ -367,7 +375,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let c = open_at(&dir.join("siar.sqlite")).unwrap();
         let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 2);
+        assert_eq!(v, 3);
         let want: serde_json::Value = serde_json::from_str(include_str!("meta/schema.json")).unwrap();
         let got = rows(&c, "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name", [], |r| {
             Ok(serde_json::json!({ "type": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "sql": r.get::<_, String>(2)? }))
