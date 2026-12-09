@@ -48,7 +48,11 @@ fn label(v: &Value) -> Option<String> {
         Value::Null => None,
         other => {
             let t = js_string(other).trim().to_lowercase();
-            if t.is_empty() { None } else { Some(t) }
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
         }
     }
 }
@@ -404,7 +408,16 @@ pub struct PostFilter {
 }
 
 pub fn list_posts(f: PostFilter) -> Result<Value> {
-    let PostFilter { status, from, to, account_id, product, campaign, limit, full } = f;
+    let PostFilter {
+        status,
+        from,
+        to,
+        account_id,
+        product,
+        campaign,
+        limit,
+        full,
+    } = f;
     let mut wh: Vec<&str> = vec![];
     let mut args: Vec<rusqlite::types::Value> = vec![];
     if let Some(p) = product.as_ref().and_then(|v| label(&Value::String(v.clone()))) {
@@ -502,7 +515,11 @@ pub fn bulk_posts(f: PostFilter, action: &str, dry_run: bool) -> Result<Value> {
     if !["draft", "scheduled", "failed"].contains(&status.as_str()) {
         bail!("status must be draft, scheduled or failed for a bulk change");
     }
-    let found = list_posts(PostFilter { status: Some(status), limit: Some(500), ..f })?;
+    let found = list_posts(PostFilter {
+        status: Some(status),
+        limit: Some(500),
+        ..f
+    })?;
     let mut matched = vec![];
     let mut changed = vec![];
     let mut skipped = vec![];
@@ -510,7 +527,10 @@ pub fn bulk_posts(f: PostFilter, action: &str, dry_run: bool) -> Result<Value> {
         let id = js_string(&p["id"]);
         let st = js_string(&p["status"]);
         let preview: String = js_string(&p["content"]).chars().take(60).collect();
-        let accounts: Vec<Value> = p["targets"].as_array().map(|t| t.iter().map(|x| x["account"].clone()).collect()).unwrap_or_default();
+        let accounts: Vec<Value> = p["targets"]
+            .as_array()
+            .map(|t| t.iter().map(|x| x["account"].clone()).collect())
+            .unwrap_or_default();
         matched.push(
             Obj::new()
                 .set("id", id.clone())

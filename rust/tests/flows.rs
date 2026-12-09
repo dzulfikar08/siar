@@ -556,7 +556,13 @@ fn core_and_engage_flows() {
         let lid = l["post"]["id"].as_str().unwrap().to_string();
         let cut = call("list_posts", json!({ "status": "scheduled" })).unwrap();
         let full = call("list_posts", json!({ "status": "scheduled", "full": true })).unwrap();
-        let len_of = |v: &Value| v.as_array().unwrap().iter().find(|p| p["id"] == lid.as_str()).map(|p| p["content"].as_str().unwrap().chars().count());
+        let len_of = |v: &Value| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == lid.as_str())
+                .map(|p| p["content"].as_str().unwrap().chars().count())
+        };
         assert!(len_of(&cut).unwrap() <= 201);
         assert_eq!(len_of(&full).unwrap(), 400);
         call("cancel_post", json!({ "post_id": lid })).unwrap();
@@ -583,11 +589,19 @@ fn core_and_engage_flows() {
     assert_eq!(done["changed"].as_array().unwrap().len(), 2);
     assert_eq!(call("get_post", json!({ "post_id": k1 })).unwrap()["status"], "draft");
     assert_eq!(call("get_post", json!({ "post_id": k2 })).unwrap()["status"], "draft");
-    assert_eq!(call("get_post", json!({ "post_id": u1 })).unwrap()["status"], "scheduled", "other posts untouched");
+    assert_eq!(
+        call("get_post", json!({ "post_id": u1 })).unwrap()["status"],
+        "scheduled",
+        "other posts untouched"
+    );
     // the same filter now finds no scheduled posts; drafts can be cancelled by asking for them
     let none = call("bulk_posts", json!({ "action": "cancel", "product": "kantor", "dry_run": false })).unwrap();
     assert!(none["matched"].as_array().unwrap().is_empty());
-    let cancelled = call("bulk_posts", json!({ "action": "cancel", "product": "kantor", "status": "draft", "dry_run": false })).unwrap();
+    let cancelled = call(
+        "bulk_posts",
+        json!({ "action": "cancel", "product": "kantor", "status": "draft", "dry_run": false }),
+    )
+    .unwrap();
     assert_eq!(cancelled["changed"].as_array().unwrap().len(), 2);
     assert_eq!(call("get_post", json!({ "post_id": k2 })).unwrap()["status"], "cancelled");
     call("cancel_post", json!({ "post_id": u1 })).unwrap();
