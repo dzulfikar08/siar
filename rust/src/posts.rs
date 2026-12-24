@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use crate::accounts::{build_ctx, get_account, mark_account, to_media};
 use crate::db::{self, PostRow, TargetRow};
 use crate::insights::get_idea;
+use crate::manual;
 use crate::platforms;
 use crate::providers;
 use crate::util::{arg_strs, bail, iso, js_string, json_or, new_id, now, permanent, Error, Obj, Result};
@@ -229,14 +230,52 @@ fn post_row(id: &str) -> Result<Option<PostRow>> {
     db::with(|c| db::opt_row(c, &format!("SELECT {} FROM posts WHERE id = ?", PostRow::COLS), [id], PostRow::from))
 }
 
-type TargetWithAccount = (TargetRow, String, String, Option<String>);
+#[derive(Clone)]
+struct TargetWithAccount {
+    t: TargetRow,
+    platform: String,
+    name: String,
+    handle: Option<String>,
+    manual: bool,
+}
 
-fn target_with_account(r: &rusqlite::Row) -> rusqlite::Result<TargetWithAccount> {
-    Ok((TargetRow::from(r)?, r.get(13)?, r.get(14)?, r.get(15)?))
+impl TargetWithAccount {
+    /// Targets joined with their account; append a WHERE clause.
+    fn select() -> String {
+        format!(
+            "SELECT {}, a.platform, a.name, a.handle, COALESCE(json_extract(a.meta, '$.mode') = 'manual', 0) FROM targets t JOIN accounts a ON a.id = t.account_id",
+            TargetRow::COLS
+        )
+    }
+    fn from(r: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(TargetWithAccount {
+            t: TargetRow::from(r)?,
+            platform: r.get(13)?,
+            name: r.get(14)?,
+            handle: r.get(15)?,
+            manual: r.get(16)?,
+        })
+    }
+    fn effective(&self, p: &PostRow) -> (String, Vec<String>, Value) {
+        effective(
+            &p.content,
+            &p.media,
+            &p.options,
+            self.t.content.as_deref(),
+            self.t.media.as_deref(),
+            &self.t.options,
+            &self.platform,
+        )
+    }
+    /// The composer link, while the owner still has to post this target by hand.
+    fn compose(&self, text: &str, options: &Value) -> Option<Value> {
+        (self.manual && ["pending", "ready"].contains(&self.t.status.as_str())).then(|| manual::compose(text, options))
+    }
 }
 
 /// Posts whose time (scheduled, else created) falls in [from, to), with every target's effective text,
-/// media and options: the data behind the calendar page.
+/// media and options: the data behind the calendar page. `ready` has the posts waiting to be posted by
+/// hand, whatever their date.
 pub fn calendar_data(from: i64, to: i64) -> Result<Value> {
     db::with(|c| {
         let posts = db::rows(
@@ -257,51 +296,63 @@ pub fn calendar_data(from: i64, to: i64) -> Result<Value> {
                 .set("status", r.get::<_, String>(4)?)
                 .build())
         })?;
-        let mut out = Vec::with_capacity(posts.len());
-        for p in &posts {
-            let targets = db::rows(
-                c,
-                &format!(
-                    "SELECT {}, a.platform, a.name AS account_name, a.handle FROM targets t JOIN accounts a ON a.id = t.account_id WHERE t.post_id = ?",
-                    TargetRow::COLS
-                ),
-                [&p.id],
-                target_with_account,
-            )?;
-            let mut ts = Vec::with_capacity(targets.len());
-            for (t, platform, name, handle) in &targets {
-                let (text, ids, options) = effective(&p.content, &p.media, &p.options, t.content.as_deref(), t.media.as_deref(), &t.options, platform);
-                ts.push(
-                    Obj::new()
-                        .set("account_id", t.account_id.clone())
-                        .set("platform", platform.clone())
-                        .set("name", name.clone())
-                        .set("handle", handle.clone())
-                        .set("status", t.status.clone())
-                        .set("text", text)
-                        .set("media", calendar_media(c, &ids)?)
-                        .set("options", options)
-                        .opt("max_chars", platforms::get(platform).ok().and_then(|pl| pl.limits()["maxChars"].as_i64()))
-                        .opt("url", t.remote_url.clone())
-                        .opt("error", t.error.clone())
-                        .opt("published_at", t.published_at.map(iso))
-                        .build(),
-                );
-            }
-            out.push(
-                Obj::new()
-                    .set("id", p.id.clone())
-                    .set("status", p.status.clone())
-                    .set("at", iso(p.scheduled_at.unwrap_or(p.created_at)))
-                    .set("scheduled", p.scheduled_at.is_some())
-                    .opt("product", p.product.clone())
-                    .opt("campaign", p.campaign.clone())
-                    .set("targets", ts)
-                    .build(),
-            );
-        }
-        Ok(Obj::new().set("accounts", accounts).set("posts", out).build())
+        let ready = db::rows(
+            c,
+            &format!(
+                "SELECT {} FROM posts WHERE id IN (SELECT post_id FROM targets WHERE status = 'ready') ORDER BY scheduled_at LIMIT 200",
+                PostRow::COLS
+            ),
+            [],
+            PostRow::from,
+        )?;
+        let all = |list: &[PostRow]| list.iter().map(|p| calendar_post(c, p)).collect::<Result<Vec<Value>>>();
+        Ok(Obj::new()
+            .set("accounts", accounts)
+            .set("posts", all(&posts)?)
+            .set("ready", all(&ready)?)
+            .build())
     })
+}
+
+fn calendar_post(c: &rusqlite::Connection, p: &PostRow) -> Result<Value> {
+    let targets = db::rows(
+        c,
+        &format!("{} WHERE t.post_id = ?", TargetWithAccount::select()),
+        [&p.id],
+        TargetWithAccount::from,
+    )?;
+    let mut ts = Vec::with_capacity(targets.len());
+    for ta in &targets {
+        let (text, ids, options) = ta.effective(p);
+        let t = &ta.t;
+        ts.push(
+            Obj::new()
+                .set("account_id", t.account_id.clone())
+                .set("platform", ta.platform.clone())
+                .set("name", ta.name.clone())
+                .set("handle", ta.handle.clone())
+                .set("status", t.status.clone())
+                .opt("manual", ta.manual.then_some(true))
+                .opt("compose", ta.compose(&text, &options))
+                .set("text", text)
+                .set("media", calendar_media(c, &ids)?)
+                .set("options", options)
+                .opt("max_chars", platforms::get(&ta.platform).ok().and_then(|pl| pl.limits()["maxChars"].as_i64()))
+                .opt("url", t.remote_url.clone())
+                .opt("error", t.error.clone())
+                .opt("published_at", t.published_at.map(iso))
+                .build(),
+        );
+    }
+    Ok(Obj::new()
+        .set("id", p.id.clone())
+        .set("status", p.status.clone())
+        .set("at", iso(p.scheduled_at.unwrap_or(p.created_at)))
+        .set("scheduled", p.scheduled_at.is_some())
+        .opt("product", p.product.clone())
+        .opt("campaign", p.campaign.clone())
+        .set("targets", ts)
+        .build())
 }
 
 fn calendar_media(c: &rusqlite::Connection, ids: &[String]) -> Result<Vec<Value>> {
@@ -336,15 +387,7 @@ pub fn get_post(id: &str) -> Result<Value> {
         let Some(p) = db::opt_row(c, &format!("SELECT {} FROM posts WHERE id = ?", PostRow::COLS), [id], PostRow::from)? else {
             bail!("Unknown post {id}");
         };
-        let targets = db::rows(
-            c,
-            &format!(
-                "SELECT {}, a.platform, a.name AS account_name, a.handle FROM targets t JOIN accounts a ON a.id = t.account_id WHERE post_id = ?",
-                TargetRow::COLS
-            ),
-            [id],
-            target_with_account,
-        )?;
+        let targets = db::rows(c, &format!("{} WHERE post_id = ?", TargetWithAccount::select()), [id], TargetWithAccount::from)?;
         Ok((p, targets))
     })?;
     Ok(post_json(&p, &targets))
@@ -353,12 +396,16 @@ pub fn get_post(id: &str) -> Result<Value> {
 fn post_json(p: &PostRow, targets: &[TargetWithAccount]) -> Value {
     let targets: Vec<Value> = targets
         .iter()
-        .map(|(t, platform, name, handle)| {
+        .map(|ta| {
+            let t = &ta.t;
+            let (text, _, options) = ta.effective(p);
             Obj::new()
                 .set("id", t.id.clone())
                 .set("account_id", t.account_id.clone())
-                .set("account", format!("{platform}:{}", handle.as_deref().unwrap_or(name)))
+                .set("account", format!("{}:{}", ta.platform, ta.handle.as_deref().unwrap_or(&ta.name)))
                 .set("status", t.status.clone())
+                .opt("manual", ta.manual.then_some(true))
+                .opt("compose", ta.compose(&text, &options))
                 .opt("content", t.content.clone())
                 .opt(
                     "media_ids",
@@ -478,12 +525,9 @@ pub fn list_posts(f: PostFilter) -> Result<Value> {
         )?;
         let targets = db::rows(
             c,
-            &format!(
-                "SELECT {}, a.platform, a.name AS account_name, a.handle FROM targets t JOIN accounts a ON a.id = t.account_id WHERE post_id IN ({marks})",
-                TargetRow::COLS
-            ),
+            &format!("{} WHERE post_id IN ({marks})", TargetWithAccount::select()),
             rusqlite::params_from_iter(ids.iter()),
-            target_with_account,
+            TargetWithAccount::from,
         )?;
         // Keep the page order of `ids`.
         let posts: Vec<PostRow> = ids.iter().filter_map(|id| posts.iter().find(|p| &p.id == id).cloned()).collect();
@@ -491,7 +535,7 @@ pub fn list_posts(f: PostFilter) -> Result<Value> {
     })?;
     let mut out = vec![];
     for post in &posts {
-        let mine: Vec<_> = targets.iter().filter(|t| t.0.post_id == post.id).cloned().collect();
+        let mine: Vec<_> = targets.iter().filter(|t| t.t.post_id == post.id).cloned().collect();
         let mut p = post_json(post, &mine);
         if let (false, Some(Value::String(content))) = (full, p.get_mut("content")) {
             let units: Vec<u16> = content.encode_utf16().collect();
@@ -515,8 +559,8 @@ pub fn bulk_posts(f: PostFilter, action: &str, dry_run: bool) -> Result<Value> {
     }
     // Only posts that have not gone out can change; with no status given, match scheduled ones.
     let status = f.status.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "scheduled".into());
-    if !["draft", "scheduled", "failed"].contains(&status.as_str()) {
-        bail!("status must be draft, scheduled or failed for a bulk change");
+    if !["draft", "scheduled", "ready", "failed"].contains(&status.as_str()) {
+        bail!("status must be draft, scheduled, ready or failed for a bulk change");
     }
     let found = list_posts(PostFilter {
         status: Some(status),
@@ -572,8 +616,8 @@ pub fn bulk_posts(f: PostFilter, action: &str, dry_run: bool) -> Result<Value> {
 
 pub fn update_post(id: &str, patch: &Value, scheduled_at: Option<Option<i64>>) -> Result<Value> {
     let Some(p) = post_row(id)? else { bail!("Unknown post {id}") };
-    if !["draft", "scheduled", "failed"].contains(&p.status.as_str()) {
-        bail!("Post is {}; only drafts, scheduled and failed posts can be edited", p.status);
+    if !["draft", "scheduled", "ready", "failed"].contains(&p.status.as_str()) {
+        bail!("Post is {}; only drafts, scheduled, ready and failed posts can be edited", p.status);
     }
     let pi = PostInput(patch);
     let content = match patch.get("content") {
@@ -595,6 +639,10 @@ pub fn update_post(id: &str, patch: &Value, scheduled_at: Option<Option<i64>>) -
     } else {
         None
     };
+    // The time of a ready post has passed, so a new API target would go out at once.
+    if p.status == "ready" && new_targets.is_some() && scheduled_at.is_none() {
+        bail!("This post is due; to change its targets also give `at`: a new time, or null for a draft");
+    }
     // A key that is present sets the label; null or "" clears it. Absent keeps it.
     let product = match patch.get("product") {
         Some(v) => label(v),
@@ -628,7 +676,7 @@ fn checks_for(id: &str) -> Result<Vec<(String, Check, String)>> {
         let t = db::rows(
             c,
             &format!(
-                "SELECT {} FROM targets t WHERE post_id = ? AND status IN ('pending', 'failed')",
+                "SELECT {} FROM targets t WHERE post_id = ? AND status IN ('pending', 'ready', 'failed')",
                 TargetRow::COLS
             ),
             [id],
@@ -669,7 +717,7 @@ pub fn schedule_post(id: &str, at: Option<i64>, force: bool) -> Result<Value> {
             params![if at.is_none() { "draft" } else { "scheduled" }, at, now(), id],
         )?;
         c.execute(
-            "UPDATE targets SET status = 'pending', attempts = 0, error = NULL, next_attempt_at = ? WHERE post_id = ? AND status IN ('pending', 'failed', 'cancelled')",
+            "UPDATE targets SET status = 'pending', attempts = 0, error = NULL, next_attempt_at = ? WHERE post_id = ? AND status IN ('pending', 'ready', 'failed', 'cancelled')",
             params![at, id],
         )?;
         Ok(())
@@ -684,10 +732,14 @@ pub fn cancel_post(id: &str) -> Result<Value> {
     }
     db::tx(false, |c| {
         c.execute(
-            "UPDATE targets SET status = 'cancelled', next_attempt_at = NULL WHERE post_id = ? AND status = 'pending'",
+            "UPDATE targets SET status = 'cancelled', next_attempt_at = NULL WHERE post_id = ? AND status IN ('pending', 'ready')",
             [id],
         )?;
         c.execute("UPDATE posts SET status = 'cancelled', updated_at = ? WHERE id = ?", params![now(), id])?;
+        if p["status"] == "ready" {
+            // Its other targets may be live already.
+            rollup(c, id)?;
+        }
         Ok(())
     })?;
     get_post(id)
@@ -705,7 +757,8 @@ pub fn delete_post(id: &str) -> Result<Value> {
     Ok(Obj::new().set("deleted", id).build())
 }
 
-fn rollup(c: &rusqlite::Connection, post_id: &str) -> Result<()> {
+/// Set the post's status from its targets. `ready` wins over published and failed: something is left to do.
+pub(crate) fn rollup(c: &rusqlite::Connection, post_id: &str) -> Result<()> {
     let counts = db::rows(
         c,
         "SELECT status, COUNT(*) AS n FROM targets WHERE post_id = ? GROUP BY status",
@@ -719,6 +772,8 @@ fn rollup(c: &rusqlite::Connection, post_id: &str) -> Result<()> {
         } else {
             "scheduled"
         }
+    } else if n("ready") > 0 {
+        "ready"
     } else if n("published") > 0 && (n("failed") > 0 || n("cancelled") > 0) {
         if n("failed") > 0 {
             "partial"
@@ -764,6 +819,10 @@ fn load_target(target_id: &str) -> Result<(TargetRow, PostRow)> {
 pub fn publish_target(target_id: &str) -> Result<()> {
     let (t, post) = load_target(target_id)?;
     let a = get_account(&t.account_id)?;
+    if a.is_manual() {
+        // claim() already keeps these away from publishing; never let one fail or retry here.
+        return db::tx(true, |c| make_ready(c, &t.id, &t.post_id));
+    }
     let p = platforms::get(&a.platform)?;
     let (text, media_ids, options) = effective(
         &post.content,
@@ -831,26 +890,49 @@ pub fn publish_target(target_id: &str) -> Result<()> {
     db::with(|c| rollup(c, &t.post_id))
 }
 
+/// A due target on a manual account: the owner's turn.
+fn make_ready(c: &rusqlite::Connection, target_id: &str, post_id: &str) -> Result<()> {
+    c.execute(
+        "UPDATE targets SET status = 'ready', error = NULL, next_attempt_at = NULL WHERE id = ? AND status IN ('pending', 'publishing')",
+        [target_id],
+    )?;
+    rollup(c, post_id)
+}
+
+/// Take one pending target: true when the caller must publish it. Manual ones become ready instead,
+/// and true is never returned for them. Call inside an immediate transaction.
+fn claim(c: &rusqlite::Connection, id: &str, post_id: &str, manual: bool) -> Result<bool> {
+    if manual {
+        make_ready(c, id, post_id)?;
+        return Ok(false);
+    }
+    // next_attempt_at doubles as the claim time while publishing (see recover_interrupted).
+    Ok(c.execute(
+        "UPDATE targets SET status = 'publishing', next_attempt_at = ? WHERE id = ? AND status = 'pending'",
+        params![now(), id],
+    )? > 0)
+}
+
+const IS_MANUAL: &str = "COALESCE((SELECT json_extract(a.meta, '$.mode') = 'manual' FROM accounts a WHERE a.id = t.account_id), 0)";
+
 /// Claim due targets atomically (BEGIN IMMEDIATE) so two processes on one database never double-post.
+/// Due targets on manual accounts become `ready` and are not returned.
 pub fn claim_due(limit: i64) -> Result<Vec<String>> {
     db::tx(true, |c| {
         let ts = now();
         let rows = db::rows(
             c,
-            "SELECT t.id, t.post_id FROM targets t JOIN posts p ON p.id = t.post_id
+            &format!(
+                "SELECT t.id, t.post_id, {IS_MANUAL} FROM targets t JOIN posts p ON p.id = t.post_id
              WHERE t.status = 'pending' AND p.status NOT IN ('draft', 'cancelled') AND t.next_attempt_at IS NOT NULL AND t.next_attempt_at <= ?
-             ORDER BY t.next_attempt_at LIMIT ?",
+             ORDER BY t.next_attempt_at LIMIT ?"
+            ),
             params![ts, limit],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?)),
         )?;
         let mut claimed = vec![];
-        for (id, post_id) in rows {
-            // next_attempt_at doubles as the claim time while publishing (see recover_interrupted).
-            if c.execute(
-                "UPDATE targets SET status = 'publishing', next_attempt_at = ? WHERE id = ? AND status = 'pending'",
-                params![ts, id],
-            )? > 0
-            {
+        for (id, post_id, manual) in rows {
+            if claim(c, &id, &post_id, manual)? {
                 claimed.push(id);
                 c.execute("UPDATE posts SET status = 'publishing' WHERE id = ?", [post_id])?;
             }
@@ -908,16 +990,15 @@ pub fn publish_all(ids: &[String]) {
 pub fn publish_now(post_id: &str, force: bool) -> Result<Value> {
     schedule_post(post_id, Some(now()), force)?;
     let ids = db::tx(true, |c| {
-        let rows = db::rows(c, "SELECT id FROM targets WHERE post_id = ? AND status = 'pending'", [post_id], |r| {
-            r.get::<_, String>(0)
-        })?;
+        let rows = db::rows(
+            c,
+            &format!("SELECT t.id, {IS_MANUAL} FROM targets t WHERE t.post_id = ? AND t.status = 'pending'"),
+            [post_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+        )?;
         let mut out = vec![];
-        for id in rows {
-            if c.execute(
-                "UPDATE targets SET status = 'publishing', next_attempt_at = ? WHERE id = ? AND status = 'pending'",
-                params![now(), id],
-            )? > 0
-            {
+        for (id, manual) in rows {
+            if claim(c, &id, post_id, manual)? {
                 out.push(id);
             }
         }
@@ -954,6 +1035,16 @@ pub fn delete_published(post_id: &str, account_ids: Option<Vec<String>>) -> Resu
             }
         }
         let a = get_account(&t.account_id)?;
+        if a.is_manual() {
+            out.push(
+                Obj::new()
+                    .set("account", a.name.clone())
+                    .set("deleted", false)
+                    .set("reason", "posted by hand; delete it in the platform's app")
+                    .build(),
+            );
+            continue;
+        }
         let p = platforms::get(&a.platform)?;
         if !p.has("remove") {
             out.push(
@@ -1016,6 +1107,14 @@ pub fn post_metrics(post_id: &str) -> Result<Value> {
         let a = get_account(&t.account_id)?;
         let p = platforms::get(&a.platform)?;
         let base = Obj::new().set("account", a.label()).set("url", t.remote_url.clone());
+        if a.is_manual() {
+            out.push(
+                base.set("metrics", manual::latest_metrics(&t.id)?)
+                    .set("note", "Manual account: these are the numbers saved with record_metrics")
+                    .build(),
+            );
+            continue;
+        }
         if !p.has("metrics") {
             out.push(base.set("metrics", Value::Null).set("note", format!("{} has no analytics API", p.name)).build());
             continue;

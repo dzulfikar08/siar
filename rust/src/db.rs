@@ -250,6 +250,10 @@ impl AccountRow {
             status: r.get(8)?,
         })
     }
+    /// The owner posts by hand; there are no tokens and siar never calls the platform (manual.rs).
+    pub fn is_manual(&self) -> bool {
+        crate::util::json_or(Some(&self.meta), serde_json::Value::Null)["mode"] == "manual"
+    }
     /// `platform:handle` or `platform:name`, as the TS version labels accounts.
     pub fn label(&self) -> String {
         format!("{}:{}", self.platform, self.handle.as_deref().unwrap_or(&self.name))

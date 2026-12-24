@@ -8,7 +8,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#0F1420">
 <style>
 :root{--bg:#f5f5f3;--card:#fff;--line:#e3e3df;--line2:#ececE8;--text:#1b1b1a;--muted:#6b6b66;--accent:#0b5cad;--today:#fff4cf;--ring:#0b5cad55;
-  --s-scheduled:#2f6fd6;--s-published:#1e8e4f;--s-partial:#c98a00;--s-failed:#d23b3b;--s-draft:#8a8a85;--s-publishing:#7a4fd0;--s-cancelled:#a5a5a0;--warn:#a15c00}
+  --s-scheduled:#2f6fd6;--s-published:#1e8e4f;--s-partial:#c98a00;--s-failed:#d23b3b;--s-draft:#8a8a85;--s-publishing:#7a4fd0;--s-ready:#d4470c;--s-cancelled:#a5a5a0;--warn:#a15c00}
 @media (prefers-color-scheme:dark){:root{--bg:#131312;--card:#1c1c1b;--line:#33332f;--line2:#2a2a27;--text:#ecece8;--muted:#9c9c96;--accent:#6aa7ff;--today:#2a2612;--ring:#6aa7ff55;--warn:#f0b24a}}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
@@ -85,6 +85,17 @@ dialog::backdrop{background:#000a}
 pre.opts{margin:0;font-size:.72rem;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.5rem;overflow:auto;max-height:14rem}
 .meter{height:.4rem;border-radius:99px;background:var(--line);overflow:hidden;margin:.3rem 0}.meter i{display:block;height:100%;background:var(--s-published)}.meter.hi i{background:var(--warn)}.meter.over i{background:var(--s-failed)}
 .chk{display:grid;gap:.25rem;margin:0;padding:0;list-style:none}.chk li{display:flex;gap:.4rem;align-items:flex-start}.chk .ok{color:var(--s-published)}.chk .no{color:var(--warn)}
+/* posts the owner publishes by hand */
+.todo{border:1px solid var(--s-ready);border-radius:12px;background:var(--card);padding:.7rem .8rem .4rem;margin:0 auto 1rem;max-width:54rem}
+.todo h2{margin:0 0 .15rem;font-size:.95rem}.todo p{margin:0 0 .6rem}
+.hand{border:1px solid var(--s-ready);border-radius:14px;background:var(--card);padding:.8rem .9rem;margin-bottom:.9rem;font-size:.9rem}
+.hand h4{margin:0 0 .2rem;font-size:1rem}.hand p{margin:.2rem 0}
+.hand ol{margin:.6rem 0 0;padding:0;list-style:none;display:grid;gap:.9rem;counter-reset:s}.hand li.s{counter-increment:s;display:grid;gap:.45rem}.hand li.s>b::before{content:counter(s) ". "}
+.hand .part{border:1px solid var(--line);border-radius:10px;padding:.5rem .6rem;display:grid;gap:.45rem}.hand .part>div{white-space:pre-wrap;word-break:break-word;max-height:9rem;overflow:auto}
+.hand .row{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.hand .btn,.hand button{min-height:2.75rem;padding:.5rem .9rem;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);text-decoration:none;display:inline-flex;align-items:center;font-weight:600}
+.hand .go{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.hand input{flex:1 1 14rem;min-width:0;min-height:2.75rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:.4rem .7rem;font-size:16px}
 /* ---------- platform previews ---------- */
 .pv{--pbg:#fff;--ptx:#0f1419;--pmu:#667;--pln:#dbdbdb;--plink:#0a66c2;max-width:27rem;margin:0 auto;background:var(--pbg);color:var(--ptx);border-radius:14px;border:1px solid var(--pln);overflow:hidden;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;box-shadow:0 1px 2px #0002}
 .pv.dark{--pbg:#101010;--ptx:#f3f5f7;--pmu:#9aa0a6;--pln:#2f2f2f;--plink:#70a5ff}
@@ -146,8 +157,9 @@ const PLAT = {
   youtube:{c:"#e00000",l:"▶",n:"YouTube"},x:{c:"#000",l:"X",n:"X"},facebook:{c:"#1877f2",l:"f",n:"Facebook"},tiktok:{c:"#111",l:"♪",n:"TikTok"},
   pinterest:{c:"#e60023",l:"P",n:"Pinterest"},bluesky:{c:"#1185fe",l:"B",n:"Bluesky"},mastodon:{c:"#6364ff",l:"M",n:"Mastodon"},reddit:{c:"#ff4500",l:"r",n:"Reddit"}};
 const plat = p => PLAT[p] || {c:"#666",l:(p||"?")[0].toUpperCase(),n:p};
-const STATUSES = ["scheduled","draft","published","partial","publishing","failed","cancelled"];
+const STATUSES = ["ready","scheduled","draft","published","partial","publishing","failed","cancelled"];
 const PCOL = ["#2f6fd6","#c2410c","#7c3aed","#0f766e","#be185d","#4d7c0f","#b45309","#0369a1","#9333ea","#b91c1c"];
+const stName = s => s === "ready" ? "ready to post" : s;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pad = n => String(n).padStart(2,"0");
@@ -197,7 +209,7 @@ function chipBar() {
   const posts = state.data.posts;
   const sc = {}; for (const p of posts) sc[p.status] = (sc[p.status] || 0) + 1;
   $("#statuses").innerHTML = `<span class="lbl">Status</span>` + STATUSES.filter(s => sc[s] || s === "scheduled" || s === "draft").map(s =>
-    `<button class="chip st nodot" data-st="${s}" style="--sc:var(--s-${s})" aria-pressed="${!state.hiddenStatus.has(s)}"><i></i>${s} <span class="n">${sc[s] || 0}</span></button>`).join("");
+    `<button class="chip st nodot" data-st="${s}" style="--sc:var(--s-${s})" aria-pressed="${!state.hiddenStatus.has(s)}"><i></i>${stName(s)} <span class="n">${sc[s] || 0}</span></button>`).join("");
   const pc = {}; for (const p of posts) { const k = prodKey(p); pc[k] = (pc[k] || 0) + 1; }
   const keys = Object.keys(pc).sort((a, b) => !a ? 1 : !b ? -1 : pc[b] - pc[a]);
   $("#products").innerHTML = `<span class="lbl">Product</span>` + (keys.length ? keys.map(k =>
@@ -212,7 +224,7 @@ function chipBar() {
 
 const labelPills = (p) => (p.product ? `<span class="pill" style="--pc:${prodColor(p.product)}">${esc(p.product)}</span>` : "") + (p.campaign ? `<span class="pill c">${esc(p.campaign)}</span>` : "");
 
-function itemHtml(p, withDate) {
+function itemHtml(p, withDate, day = "") {
   const d = new Date(p.at);
   const ts = p.targets.filter(t => !state.hiddenAcc.has(t.account_id));
   const seen = new Set(); const dots = ts.filter(t => !seen.has(t.platform) && seen.add(t.platform))
@@ -221,8 +233,16 @@ function itemHtml(p, withDate) {
   const m = ts.flatMap(t => t.media)[0];
   const thumb = !m ? "" : m.kind === "image" ? `<img class="thumb" loading="lazy" src="${esc(m.url)}" alt="">` : m.kind === "video" ? `<video class="thumb" preload="metadata" muted src="${esc(m.url)}#t=0.5"></video>` : "";
   const lab = labelPills(p);
-  return `<button class="item ${esc(p.status)}" style="--sc:var(--s-${esc(p.status)})" data-post="${esc(p.id)}" title="${esc(p.status)}${p.product ? " · " + esc(p.product) : ""}">
-    <span class="t">${withDate ? "" : (p.scheduled ? hm(d) : "draft")}</span>${withDate ? thumb : ""}<span class="x">${withDate ? `<span class="t">${p.scheduled ? `${hm(d)} · ${esc(p.status)}` : "draft"}</span><br>` : ""}${esc(text.slice(0, 180))}${lab ? `<span class="pc">${lab}</span>` : ""}</span><span class="ds">${dots}</span></button>`;
+  return `<button class="item ${esc(p.status)}" style="--sc:var(--s-${esc(p.status)})" data-post="${esc(p.id)}" title="${esc(stName(p.status))}${p.product ? " · " + esc(p.product) : ""}">
+    <span class="t">${withDate ? "" : (p.scheduled ? hm(d) : "draft")}</span>${withDate ? thumb : ""}<span class="x">${withDate ? `<span class="t">${p.scheduled ? `${day}${hm(d)} · ${esc(stName(p.status))}` : "draft"}</span><br>` : ""}${esc(text.slice(0, 180))}${lab ? `<span class="pc">${lab}</span>` : ""}</span><span class="ds">${dots}</span></button>`;
+}
+
+/* Always shown, whatever the month and filters: these wait for the owner. */
+function todoHtml() {
+  const list = state.data.ready || [];
+  if (!list.length) return "";
+  return `<section class="todo"><h2>Ready to post by hand (${list.length})</h2><p class="small muted">siar does not publish these. Open one, post it in the app, then mark it as posted.</p><div class="list" style="gap:0">${list.map(p =>
+    itemHtml(p, true, esc(new Date(p.at).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })) + ", ")).join("")}</div></section>`;
 }
 
 function render() {
@@ -241,13 +261,13 @@ function render() {
       const k = dkey(d), items = byDay[k] || [];
       h += `<div class="day${d.getMonth() !== first.getMonth() ? " out" : ""}${k === todayKey ? " today" : ""}"><span class="num"><span>${d.getDate()}</span>${items.length > 1 ? `<span class="cnt">${items.length}</span>` : ""}</span>${items.slice(0, 4).map(p => itemHtml(p, false)).join("")}${items.length > 4 ? `<button class="more-day" data-day="${k}">+${items.length - 4} more</button>` : ""}</div>`;
     }
-    $("#main").innerHTML = `<div class="grid">${h}</div>`;
+    $("#main").innerHTML = todoHtml() + `<div class="grid">${h}</div>`;
   } else {
     const keys = Object.keys(byDay).filter(k => k.slice(0, 7) === dkey(first).slice(0, 7) || state.q).sort();
-    $("#main").innerHTML = keys.length ? `<div class="list">${keys.map(k => {
+    $("#main").innerHTML = todoHtml() + (keys.length ? `<div class="list">${keys.map(k => {
       const d = new Date(k + "T00:00");
       return `<section><h3>${esc(d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}${k === todayKey ? " · today" : ""} · ${byDay[k].length}</h3>${byDay[k].map(p => itemHtml(p, true)).join("")}</section>`;
-    }).join("")}</div>` : `<p class="empty">${state.q ? "No post matches." : "Nothing this month."}</p>`;
+    }).join("")}</div>` : `<p class="empty">${state.q ? "No post matches." : "Nothing this month."}</p>`);
   }
   $("#vMonth").setAttribute("aria-pressed", state.view === "month");
   $("#vList").setAttribute("aria-pressed", state.view === "list");
@@ -333,12 +353,51 @@ function preview(p, t) {
         <div class="desc">${clamp(t.text, 160, "", "more")}${o.tags?.length ? `<div class="sub" style="margin-top:.4rem">${o.tags.map(x => "#" + esc(x)).join(" ")}</div>` : ""}</div></div>`;
     }
     case "x": {
-      const parts = [t.text, ...(o.thread || [])];
+      const parts = xParts(t);
       return `<div class="pv dark">${parts.map((s, i) => `<div class="th-wrap"><div class="col">${avatar(t)}${i < parts.length - 1 ? "<i></i>" : ""}</div><div class="bd"><div class="nm">${name} <span class="sub">@${handle}</span></div>${clamp(s, 280)}${i ? "" : mediaBox(t.media)}</div></div>`).join("")}<div class="acts" style="padding-left:3.6rem">${ICON.chat}${ICON.repost}${ICON.heart}${ICON.share}</div></div>`;
     }
     default:
       return `<div class="pv"><div class="hd">${avatar(t)}<div><div class="nm">${name}</div><div class="sub">${esc(plat(t.platform).n)} · ${esc(when(p))}</div></div></div>${o.title ? `<div class="tx"><b>${esc(o.title)}</b></div>` : ""}${clamp(t.text, 400)}${mediaBox(t.media)}</div>`;
   }
+}
+
+/* ---------- posting by hand (manual accounts) ---------- */
+const xParts = t => [t.text, ...(t.options?.thread || []).map(x => typeof x === "string" ? x : x.text || "")];
+const base = () => location.pathname.replace(/\/+$/, "");
+function handHtml(p, t) {
+  if (!t.manual) return "";
+  const n = esc(plat(t.platform).n), link = `<input data-link type="url" inputmode="url" placeholder="Link to the post (optional)" aria-label="Link to the live post">`;
+  if (t.status === "published") return t.url ? "" : `<div class="hand"><h4>Posted by hand</h4><p class="muted">Add the link if you like.</p><div class="row">${link}<button data-hand="posted">Save link</button></div><p class="err" data-herr role="alert"></p></div>`;
+  if (!t.compose || p.status === "draft") return "";
+  const o = t.options || {}, parts = xParts(t), due = t.status === "ready", steps = [];
+  if (t.media.length) steps.push(`<b>Save the media</b><div class="row">${t.media.map((m, i) => `<a class="btn" href="${base()}/media/${esc(m.id)}" download="${esc(m.filename)}">⬇ ${esc(m.kind)}${t.media.length > 1 ? " " + (i + 1) : ""}</a>`).join("")}</div>
+    ${t.media.map((m, i) => m.alt ? `<div class="row small"><span class="muted">Alt text${t.media.length > 1 ? " " + (i + 1) : ""}: ${esc(m.alt)}</span><button data-copy="alt:${i}" class="small">Copy</button></div>` : "").join("")}`);
+  const before = [];
+  if (o.quote) before.push(`This is a quote: <a href="https://x.com/i/status/${encodeURIComponent(o.quote)}" target="_blank" rel="noopener noreferrer">open the quoted post</a>, tap Repost, then Quote, and paste the text.`);
+  if (o.reply_to) before.push(`This is a reply to <a href="https://x.com/i/status/${encodeURIComponent(o.reply_to)}" target="_blank" rel="noopener noreferrer">this post</a>; the button below opens it as a reply.`);
+  if (o.reply_settings) before.push(`Set who can reply to: ${esc(o.reply_settings)}.`);
+  steps.push(`<b>Post it on ${n}</b>${before.map(x => `<p>${x}</p>`).join("")}
+    <div class="row"><a class="btn go" href="${esc(t.compose.url)}" target="_blank" rel="noopener noreferrer">Open ${n}${t.compose.prefilled ? " with the text" : ""} ↗</a></div>
+    <p class="small muted">${t.compose.prefilled ? "" : "The text is too long for the link: copy and paste it. "}${t.media.length ? `The link cannot attach media: add the saved ${t.media.length > 1 ? "files" : "file"} in ${n}${parts.length > 1 ? " to the first part" : ""}. ` : ""}${parts.length > 1 ? `The link fills in part 1 only: tap + in ${n} and paste the other parts in order.` : ""}</p>
+    ${parts.map((s, i) => `<div class="part">${parts.length > 1 ? `<span class="small muted">Part ${i + 1} of ${parts.length}</span>` : ""}<div>${esc(s)}</div><span><button data-copy="part:${i}">Copy ${parts.length > 1 ? "part " + (i + 1) : "text"}</button></span></div>`).join("")}`);
+  steps.push(`<b>Tell siar</b><div class="row">${link}<button class="go" data-hand="posted">Mark as posted</button><button data-hand="skip">Skip</button></div>`);
+  return `<div class="hand"><h4>${due ? "Ready to post by hand" : "You post this one by hand"}</h4><p class="muted small">${due ? `Was due ${esc(when(p))}.` : `Due ${esc(when(p))}, ${esc(rel(p.at))}.`} siar does not publish to this account.</p>
+    ${t.error ? `<p class="err">${esc(t.error)}</p>` : ""}<ol>${steps.map(s => `<li class="s">${s}</li>`).join("")}</ol><p class="err" data-herr role="alert"></p></div>`;
+}
+async function handAction(btn) {
+  const p = findPost($("#dBody").dataset.post), tab = state.tab, t = p.targets[tab], action = btn.dataset.hand;
+  if (action === "skip" && !confirm("Skip this post? It will not be posted.")) return;
+  const box = btn.closest(".hand"), err = box.querySelector("[data-herr]"), buttons = box.querySelectorAll("button");
+  buttons.forEach(b => b.disabled = true); err.textContent = "";
+  try {
+    const r = await fetch(`${base()}/api/manual`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ post_id: p.id, account_id: t.account_id, action, url: box.querySelector("[data-link]").value.trim() }) });
+    if (r.status === 401) return location.reload();
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || `Failed (${r.status})`);
+    await load();
+    if (findPost(p.id)) openPost(p.id, tab); else $("#dlg").close();
+  } catch (e) { err.textContent = e.message; buttons.forEach(b => b.disabled = false); }
 }
 
 function checks(t) {
@@ -351,12 +410,14 @@ function checks(t) {
   return `<ul class="chk">${items.join("")}</ul>${max ? `<div class="meter ${n > max ? "over" : n > max * .9 ? "hi" : ""}"><i style="width:${Math.min(100, n / max * 100)}%"></i></div>` : ""}`;
 }
 
-function openPost(id, idx = 0) {
-  const p = state.data.posts.find(x => x.id === id); if (!p) return;
+const findPost = id => state.data.posts.find(x => x.id === id) || (state.data.ready || []).find(x => x.id === id);
+function openPost(id, idx) {
+  const p = findPost(id); if (!p) return;
+  idx ??= Math.max(0, p.targets.findIndex(t => t.status === "ready"));
   state.cur = state.list.findIndex(x => x.id === id); state.tab = idx;
   const ts = p.targets, t = ts[idx];
   $("#dTitle").textContent = when(p);
-  $("#dBadge").innerHTML = `<span class="badge" style="--sc:var(--s-${esc(p.status)})">${esc(p.status)}</span>`;
+  $("#dBadge").innerHTML = `<span class="badge" style="--sc:var(--s-${esc(p.status)})">${esc(stName(p.status))}</span>`;
   $("#dLabels").innerHTML = labelPills(p);
   $("#dPos").textContent = state.cur >= 0 ? `${state.cur + 1} of ${state.list.length}` : "";
   const tabs = ts.map((x, i) => { const q = plat(x.platform); return `<button class="chip" data-tab="${i}" aria-pressed="${i === idx}"><span class="dot" style="background:${q.c}">${esc(q.l)}</span>${esc(x.handle || x.name)}</button>`; }).join("");
@@ -364,13 +425,13 @@ function openPost(id, idx = 0) {
   const dark = state.theme === "dark" || (state.theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
   const tstat = t.status === "pending" ? (p.status === "draft" ? "draft" : "scheduled") : t.status;
   const pv = preview(p, t).replace(/^<div class="pv( dark)?/, `<div class="pv${dark ? " dark" : ""}`);
-  $("#dBody").innerHTML = `<div><div class="tabs">${tabs}</div><div class="stage">${pv}</div>
+  $("#dBody").innerHTML = `<div><div class="tabs">${tabs}</div>${handHtml(p, t)}<div class="stage">${pv}</div>
       <div class="tools"><span class="small muted">Preview</span><span class="segs"><button class="seg" data-theme="light" aria-pressed="${!dark}">Light</button><button class="seg" data-theme="dark" aria-pressed="${dark}">Dark</button></span><button data-copy="text" class="small">Copy text</button></div></div>
     <div class="side">
       <div><h4>Checks</h4>${checks(t)}</div>
       <div><h4>Details</h4><dl>
         <dt>Account</dt><dd>${esc(plat(t.platform).n)} · ${esc(t.handle || t.name)}</dd>
-        <dt>Target</dt><dd><span class="badge" style="--sc:var(--s-${esc(tstat)})">${esc(t.status)}</span></dd>
+        <dt>Target</dt><dd><span class="badge" style="--sc:var(--s-${esc(tstat)})">${esc(stName(t.status))}</span>${t.manual ? ` <span class="muted">by hand</span>` : ""}</dd>
         <dt>When</dt><dd>${p.scheduled ? `${esc(new Date(p.at).toLocaleString())}<br><span class="muted">${esc(rel(p.at))}</span>` : "not scheduled"}</dd>
         ${t.published_at ? `<dt>Published</dt><dd>${esc(new Date(t.published_at).toLocaleString())}</dd>` : ""}
         <dt>Product</dt><dd>${p.product ? `<span class="pill" style="--pc:${prodColor(p.product)}">${esc(p.product)}</span>` : `<span class="muted">none</span>`}</dd>
@@ -395,7 +456,7 @@ function step(n) {
 /* ---------- events ---------- */
 const toggle = (set, k, key) => { set.has(k) ? set.delete(k) : set.add(k); save(key, [...set]); render(); };
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-post],[data-acc],[data-st],[data-prod],[data-tab],[data-more],[data-nav],[data-day],[data-theme],[data-copy]");
+  const el = e.target.closest("[data-post],[data-acc],[data-st],[data-prod],[data-tab],[data-more],[data-nav],[data-day],[data-theme],[data-copy],[data-hand]");
   if (!el) return;
   if (el.dataset.post && !el.closest("#dlg")) return openPost(el.dataset.post);
   if (el.dataset.day) { state.view = "list"; save("View2", "list"); state.q = state.q; return render(); }
@@ -404,9 +465,10 @@ document.addEventListener("click", e => {
   if (el.dataset.prod !== undefined) return toggle(state.hiddenProd, el.dataset.prod, "HiddenProd");
   if (el.dataset.tab) { $("#dlg").querySelectorAll("video").forEach(v => v.pause()); return openPost($("#dBody").dataset.post, +el.dataset.tab); }
   if (el.dataset.theme) { state.theme = el.dataset.theme; save("PvTheme", state.theme); return openPost($("#dBody").dataset.post, state.tab); }
+  if (el.dataset.hand) return handAction(el);
   if (el.dataset.copy) {
-    const p = state.data.posts.find(x => x.id === $("#dBody").dataset.post);
-    const txt = el.dataset.copy === "id" ? p.id : p.targets[state.tab].text;
+    const p = findPost($("#dBody").dataset.post), t = p.targets[state.tab], [what, i] = el.dataset.copy.split(":");
+    const txt = what === "id" ? p.id : what === "part" ? xParts(t)[i] : what === "alt" ? t.media[i].alt : t.text;
     navigator.clipboard?.writeText(txt); const old = el.textContent; el.textContent = "copied"; setTimeout(() => el.textContent = old, 1200); return;
   }
   if (el.hasAttribute("data-more")) { const tx = el.closest(".tx"); tx.querySelector(".short").hidden = true; tx.querySelector(".full").hidden = false; return; }

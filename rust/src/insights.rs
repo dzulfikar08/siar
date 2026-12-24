@@ -249,9 +249,12 @@ pub fn post_performance(post_id: &str) -> Result<Value> {
     for t in targets {
         let p = platforms::get(&t.platform)?;
         let remote = t.remote_id.clone().unwrap_or_default();
-        let m: Option<Value> = if p.has("metrics") {
+        let a = get_account(&t.account_id)?;
+        let m: Option<Value> = if a.is_manual() {
+            crate::manual::latest_metrics(&t.id)?
+        } else if p.has("metrics") {
             (|| -> Result<Value> {
-                let ctx = build_ctx(&get_account(&t.account_id)?, "", &[], Value::Object(Map::new()), false)?;
+                let ctx = build_ctx(&a, "", &[], Value::Object(Map::new()), false)?;
                 let m = providers::metrics(&t.platform, &ctx, &remote)?;
                 store_metric(&t.id, &m)?;
                 Ok(m)
@@ -351,7 +354,8 @@ pub fn snapshot_metrics(limit: usize) -> Result<usize> {
     let targets = db::with(|c| {
         db::rows(
             c,
-            "SELECT t.id, t.account_id, t.remote_id, t.published_at, a.platform FROM targets t JOIN accounts a ON a.id = t.account_id WHERE t.status = 'published' AND t.published_at > ? AND t.remote_id IS NOT NULL",
+            "SELECT t.id, t.account_id, t.remote_id, t.published_at, a.platform FROM targets t JOIN accounts a ON a.id = t.account_id WHERE t.status = 'published' AND t.published_at > ? AND t.remote_id IS NOT NULL
+             AND COALESCE(json_extract(a.meta, '$.mode'), '') != 'manual'",
             [now() - 8 * DAY],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?)),
         )

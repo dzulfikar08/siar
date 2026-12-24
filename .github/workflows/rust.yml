@@ -72,6 +72,9 @@ jobs:
           test "$(curl -s -c $jar -o /dev/null -w '%{http_code}' --data-urlencode "token=$SIAR_API_TOKEN" localhost:18787/app/login)" = 303
           curl -sf -b $jar localhost:18787/app | grep -q 'api/posts'
           curl -sf -b $jar "localhost:18787/app/api/posts?from=2026-11-01T00:00:00.000Z&to=2026-12-01T00:00:00.000Z" | grep -q '"posts"'
+          # The page's one write needs the cookie and a JSON body.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -d '{}' localhost:18787/app/api/manual)" = 401
+          test "$(curl -s -b $jar -o /dev/null -w '%{http_code}' -d '{}' localhost:18787/app/api/manual)" = 403
           curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:18787/mcp
           curl -sf -X POST localhost:18787/mcp -H "authorization: Bearer $SIAR_API_TOKEN" -H 'content-type: application/json' \
             -d '[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}},{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_idea","arguments":{"title":"smoke"}}}]' | head -c 1500; echo

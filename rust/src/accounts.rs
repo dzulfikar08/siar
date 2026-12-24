@@ -7,7 +7,7 @@ use crate::db::{self, AccountRow, MediaRow};
 use crate::media::get_media;
 use crate::platforms;
 use crate::providers;
-use crate::util::{bail, iso, json_or, new_id, now, str_of, Obj, Result};
+use crate::util::{bail, iso, json_or, new_id, now, permanent, str_of, Obj, Result};
 use crate::vault;
 
 pub fn public_account(a: &AccountRow) -> Value {
@@ -90,8 +90,13 @@ pub fn get_account(id: &str) -> Result<AccountRow> {
         }
         if let Some((p, h)) = split_platform_handle(id) {
             let q = format!("{sel} WHERE platform = ? AND ltrim(handle, '@') = ? COLLATE NOCASE");
-            if let Some(a) = db::opt_row(c, &q, params![p, h], AccountRow::from)? {
-                return Ok(a);
+            let mut found = db::rows(c, &q, params![p, h], AccountRow::from)?;
+            // Never guess between posting by hand and posting through the (paid) API.
+            if found.len() > 1 && found.iter().any(|a| a.is_manual()) {
+                bail!("\"{id}\" is connected both by hand and through the API; use the account id from list_accounts");
+            }
+            if !found.is_empty() {
+                return Ok(found.swap_remove(0));
             }
         }
         let bare = id.strip_prefix('@').unwrap_or(id);
@@ -168,6 +173,9 @@ pub fn mark_account(account_id: &str, status: &str) -> Result<()> {
 /// Refresh when the token expires within 10 minutes (or `force`).
 pub fn ensure_fresh(a: &AccountRow, force: bool) -> Result<Value> {
     let mut secret = vault::open(&a.secret)?;
+    if a.is_manual() {
+        return Ok(secret);
+    }
     let p = platforms::get(&a.platform)?;
     let expiring = a.expires_at.map(|e| e != 0 && e - now() < 10 * 60_000).unwrap_or(false);
     if p.has("refresh") && (force || expiring) {
@@ -218,6 +226,10 @@ pub fn to_media(ids: &[String]) -> Result<Vec<MediaRow>> {
 }
 
 pub fn build_ctx(a: &AccountRow, text: &str, media_ids: &[String], options: Value, force_refresh: bool) -> Result<Ctx> {
+    // Every platform call needs a Ctx, so this keeps manual accounts away from the APIs.
+    if a.is_manual() {
+        permanent!("{} is a manual account: the owner posts by hand and siar makes no API calls for it", a.label());
+    }
     let secret = ensure_fresh(a, force_refresh)?;
     Ok(Ctx {
         account_id: a.id.clone(),

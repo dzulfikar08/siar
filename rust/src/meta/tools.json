@@ -19,7 +19,7 @@
  },
  {
   "name": "connect_account",
-  "description": "Connect an account. OAuth platforms return a URL for the user to open in a browser (needs `siar serve` reachable at SIAR_PUBLIC_URL for the callback). Credential platforms (Bluesky, Mastodon, Telegram, Discord, Slack, Nostr, Farcaster, DEV, Hashnode, Medium, WordPress, Lemmy) take `credentials` and are verified and saved immediately. Never ask the user to paste secrets in chat if they can set them another way.",
+  "description": "Connect an account. OAuth platforms return a URL for the user to open in a browser (needs `siar serve` reachable at SIAR_PUBLIC_URL for the callback). Credential platforms (Bluesky, Mastodon, Telegram, Discord, Slack, Nostr, Farcaster, DEV, Hashnode, Medium, WordPress, Lemmy) take `credentials` and are verified and saved immediately. With `mode` \"manual\" and `handle` (X only) nothing is connected: siar schedules, the owner posts by hand, no keys and no API calls. Never ask the user to paste secrets in chat if they can set them another way.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -31,6 +31,18 @@
      "type": "object",
      "description": "for credential platforms: the fields listed by list_platforms",
      "additionalProperties": true
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "api",
+      "manual"
+     ],
+     "description": "default api; manual = the owner posts by hand (X only)"
+    },
+    "handle": {
+     "type": "string",
+     "description": "for mode manual: the account's handle, e.g. name (in the CLI leave out the @, which means a file)"
     }
    },
    "required": [
@@ -434,7 +446,7 @@
  },
  {
   "name": "publish_now",
-  "description": "Publish immediately and wait for every platform's result. Give `post_id` or the post fields. Confirm text and targets with the user first.",
+  "description": "Publish immediately and wait for every platform's result. On a manual account the post becomes `ready` for the owner instead. Give `post_id` or the post fields. Confirm text and targets with the user first.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -526,7 +538,7 @@
  },
  {
   "name": "update_post",
-  "description": "Edit a draft, scheduled or failed post. Replacing `targets` replaces all unpublished targets. `at` reschedules (null = back to draft). `product` and `campaign` set the internal labels.",
+  "description": "Edit a draft, scheduled, ready or failed post. Replacing `targets` replaces all unpublished targets. `at` reschedules (null = back to draft). `product` and `campaign` set the internal labels.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -625,7 +637,7 @@
    "properties": {
     "status": {
      "type": "string",
-     "description": "draft | scheduled | publishing | published | partial | failed | cancelled"
+     "description": "draft | scheduled | publishing | ready (waiting for the owner to post by hand) | published | partial | failed | cancelled"
     },
     "from": {
      "type": "string",
@@ -664,7 +676,7 @@
  },
  {
   "name": "get_post",
-  "description": "One post with every target's status, URL and error.",
+  "description": "One post with every target's status, URL and error. Unposted targets on manual accounts have `compose`, a link that opens the platform's composer with the text (it cannot attach media).",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -684,7 +696,7 @@
  },
  {
   "name": "retry_post",
-  "description": "Retry the failed targets of a post now (published targets are left alone).",
+  "description": "Retry the failed targets of a post now (published targets are left alone, manual ones just become ready again).",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -704,7 +716,7 @@
  },
  {
   "name": "cancel_post",
-  "description": "Stop a scheduled post from going out. Targets already published stay published.",
+  "description": "Stop a scheduled or ready post from going out, on every target. Targets already published stay published.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -721,7 +733,7 @@
  },
  {
   "name": "bulk_posts",
-  "description": "Turn many scheduled posts back into drafts, or cancel them, in one call, chosen by product, campaign, account or time window. dry_run defaults to true: it only lists what would change, so show that list to the user first, then call again with dry_run false. Only draft, scheduled and failed posts can change; with no status it matches scheduled ones.",
+  "description": "Turn many scheduled posts back into drafts, or cancel them, in one call, chosen by product, campaign, account or time window. dry_run defaults to true: it only lists what would change, so show that list to the user first, then call again with dry_run false. Only draft, scheduled, ready and failed posts can change; with no status it matches scheduled ones.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -747,7 +759,7 @@
     },
     "status": {
      "type": "string",
-     "description": "draft | scheduled | failed (default scheduled)"
+     "description": "draft | scheduled | ready | failed (default scheduled)"
     },
     "from": {
      "type": "string",
@@ -764,6 +776,85 @@
    },
    "required": [
     "action"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "mark_posted",
+  "description": "Record that the owner posted a scheduled or ready post by hand (manual accounts only; publishes nothing). Sets it to published. Call only when the owner says it is live. Call again with `url` to add the link later.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "post_id": {
+     "type": "string",
+     "description": "post id"
+    },
+    "account_id": {
+     "type": "string",
+     "description": "which manual account, when the post targets several"
+    },
+    "url": {
+     "type": "string",
+     "description": "the live post's link, e.g. https://x.com/name/status/123"
+    },
+    "at": {
+     "type": "string",
+     "description": "when it went live, ISO time with offset (default now)"
+    }
+   },
+   "required": [
+    "post_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "skip_post",
+  "description": "Drop a scheduled or ready post on a manual account that the owner decided not to post. Other targets of the post are left alone.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "post_id": {
+     "type": "string",
+     "description": "post id"
+    },
+    "account_id": {
+     "type": "string",
+     "description": "which manual account, when the post targets several"
+    }
+   },
+   "required": [
+    "post_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "record_metrics",
+  "description": "Save numbers the owner read in the app for a post on a manual account (siar cannot fetch them). They show in post_analytics, post_performance and post_metric_history.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "post_id": {
+     "type": "string",
+     "description": "post id"
+    },
+    "account_id": {
+     "type": "string",
+     "description": "which manual account, when the post targets several"
+    },
+    "metrics": {
+     "type": "object",
+     "description": "numbers, e.g. {\"impressions\": 1200, \"likes\": 14, \"reposts\": 2, \"replies\": 3, \"bookmarks\": 1}",
+     "additionalProperties": {
+      "type": "number"
+     }
+    }
+   },
+   "required": [
+    "post_id",
+    "metrics"
    ],
    "additionalProperties": false
   }
@@ -818,7 +909,7 @@
  },
  {
   "name": "post_analytics",
-  "description": "Fetch engagement numbers (views, likes, replies, shares…) for each published target of a post, and store a snapshot.",
+  "description": "Fetch engagement numbers (views, likes, replies, shares…) for each published target of a post, and store a snapshot. Manual accounts: the numbers saved with record_metrics.",
   "inputSchema": {
    "type": "object",
    "properties": {

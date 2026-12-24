@@ -6,11 +6,13 @@ Every OAuth app gets the redirect URI `$SIAR_PUBLIC_URL/oauth/<platform>/callbac
 
 | Platform | Where | Prefix | Scopes / notes |
 |---|---|---|---|
-| X (`x`) | developer.x.com → project → app → User authentication settings: OAuth 2.0, type Web App, read and write | `X` | `tweet.read tweet.write users.read offline.access media.write`. Posting needs a paid API tier. |
+| X (`x`) | developer.x.com → project → app → User authentication settings: OAuth 2.0, type Web App, read and write | `X` | `tweet.read tweet.write users.read offline.access media.write`. Posting needs a paid API tier. To avoid it, use manual mode (below). |
 | TikTok (`tiktok`) | developers.tiktok.com → app → Login Kit + Content Posting API (Direct Post) | `TIKTOK` (client key) | `user.info.basic user.info.profile user.info.stats video.publish video.upload video.list`. Unaudited apps can only post `SELF_ONLY` (private); apply for the audit to post publicly. |
 | Pinterest (`pinterest`) | developers.pinterest.com → app | `PINTEREST` | `boards:read pins:read pins:write user_accounts:read`. New apps start with Trial access (Sandbox); request Standard access. |
 | Reddit (`reddit`) | reddit.com/prefs/apps → create app, type "web app" | `REDDIT` | `identity submit read`. |
 | Google Business Profile (`google-business`) | see [google.md](google.md) | `GOOGLE` | `business.manage`; the Business Profile APIs need an access request to Google. |
+
+**X without the API:** `connect_account` with `platform: "x"`, `mode: "manual"` and `handle: "yourname"`. No app, no keys. siar schedules and you post by hand; see [Posting by hand](../../README.md#posting-by-hand-x). To move to the API later, connect X normally: it is added as a second account, so existing posts stay manual, and you then use account ids instead of `x:yourname`.
 
 Credential platforms (no app needed; `connect_account` takes the fields and checks them):
 
