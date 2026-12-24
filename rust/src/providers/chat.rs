@@ -12,7 +12,14 @@ use crate::util::{js_string, permanent, some, str_of, truthy, Result};
 // ---------- Telegram ----------
 
 fn tg(token: &str, method: &str) -> String {
-    format!("https://api.telegram.org/bot{token}/{method}")
+    let base = crate::config::env("SIAR_TELEGRAM_BASE").unwrap_or_else(|| "https://api.telegram.org".into());
+    format!("{base}/bot{token}/{method}")
+}
+
+/// A plain text message to any chat the bot can write to (the owner's reminders).
+pub fn telegram_message(token: &str, chat_id: &str, text: &str) -> Result<()> {
+    let body = json!({ "chat_id": chat_id, "text": text, "link_preview_options": { "is_disabled": true } });
+    tg_call(token, "sendMessage", TgBody::Json(body)).map(|_| ())
 }
 
 enum TgBody {

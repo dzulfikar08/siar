@@ -273,6 +273,23 @@ impl TargetWithAccount {
     }
 }
 
+/// What a reminder needs about a target that is still ready: post id, platform, handle, text, number
+/// of thread parts, number of media. None when it is no longer waiting.
+pub(crate) fn ready_target(target_id: &str) -> Result<Option<(String, String, String, String, usize, usize)>> {
+    db::with(|c| {
+        let sql = format!("{} WHERE t.id = ? AND t.status = 'ready'", TargetWithAccount::select());
+        let Some(ta) = db::opt_row(c, &sql, [target_id], TargetWithAccount::from)? else {
+            return Ok(None);
+        };
+        let Some(p) = db::opt_row(c, &format!("SELECT {} FROM posts WHERE id = ?", PostRow::COLS), [&ta.t.post_id], PostRow::from)? else {
+            return Ok(None);
+        };
+        let (text, media, options) = ta.effective(&p);
+        let parts = 1 + options.get("thread").and_then(|t| t.as_array()).map_or(0, |t| t.len());
+        Ok(Some((p.id, ta.platform, ta.handle.unwrap_or(ta.name), text, parts, media.len())))
+    })
+}
+
 /// Posts whose time (scheduled, else created) falls in [from, to), with every target's effective text,
 /// media and options: the data behind the calendar page. `ready` has the posts waiting to be posted by
 /// hand, whatever their date.
@@ -892,6 +909,7 @@ pub fn publish_target(target_id: &str) -> Result<()> {
 
 /// A due target on a manual account: the owner's turn.
 fn make_ready(c: &rusqlite::Connection, target_id: &str, post_id: &str) -> Result<()> {
+    manual::queue_reminder(c, target_id)?;
     c.execute(
         "UPDATE targets SET status = 'ready', error = NULL, next_attempt_at = NULL WHERE id = ? AND status IN ('pending', 'publishing')",
         [target_id],

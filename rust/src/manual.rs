@@ -240,6 +240,62 @@ pub fn latest_metrics(target_id: &str) -> Result<Option<Value>> {
     Ok(data.map(|d| json_or(Some(&d), Value::Null)))
 }
 
+// ---------- reminders ----------
+
+/// Bot token and chat id, when the owner wants a Telegram message for each ready post.
+fn reminder_chat() -> Option<(String, String)> {
+    let get = |k: &str| crate::config::env(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    Some((get("SIAR_REMINDER_TELEGRAM_TOKEN")?, get("SIAR_REMINDER_TELEGRAM_CHAT")?))
+}
+
+/// Called in the transaction that makes a target ready, so a restart does not lose the reminder.
+pub(crate) fn queue_reminder(c: &rusqlite::Connection, target_id: &str) -> Result<()> {
+    if reminder_chat().is_some() {
+        c.execute("INSERT OR REPLACE INTO kv (key, value) VALUES (?, '')", [format!("remind:{target_id}")])?;
+    }
+    Ok(())
+}
+
+/// Send the queued reminders. One that fails is queued again while its post is still ready.
+pub fn send_reminders() -> Result<usize> {
+    let Some((token, chat)) = reminder_chat() else { return Ok(0) };
+    let keys: Vec<String> = db::with(|c| db::rows(c, "SELECT key FROM kv WHERE key LIKE 'remind:%'", [], |r| r.get(0)))?;
+    let mut sent = 0;
+    for key in keys {
+        // Taking it out first keeps two processes on one database from both sending it.
+        if db::with(|c| Ok(c.execute("DELETE FROM kv WHERE key = ?", [&key])?))? == 0 {
+            continue;
+        }
+        let target_id = key.trim_start_matches("remind:");
+        let Some((post_id, platform, handle, text, parts, media)) = crate::posts::ready_target(target_id)? else {
+            continue;
+        };
+        let name = platforms::get(&platform)?.name.clone();
+        let mut short: String = text.chars().take(300).collect();
+        if short.len() < text.len() {
+            short.push('…');
+        }
+        let mut notes = String::new();
+        if parts > 1 {
+            notes += &format!("\nThread of {parts} parts");
+        }
+        if media > 0 {
+            notes += &format!("\nMedia files: {media}");
+        }
+        let link = format!("{}/app#{post_id}", crate::config::config().public_url);
+        let msg = format!("Ready to post on {name} (@{handle})\n\n{short}\n{notes}\n{link}");
+        match crate::providers::chat::telegram_message(&token, &chat, &msg) {
+            Ok(()) => sent += 1,
+            Err(e) => {
+                db::with(|c| queue_reminder(c, target_id))?;
+                // The token is part of Telegram's URLs.
+                bail!("{}", e.to_string().replace(&token, "<token>"));
+            }
+        }
+    }
+    Ok(sent)
+}
+
 /// POST /app/api/manual: the calendar page's only write, for manual targets only.
 pub fn web_action(body: &Value) -> Result<Value> {
     let (Some(post), Some(account)) = (str_of(body, "post_id"), str_of(body, "account_id")) else {
