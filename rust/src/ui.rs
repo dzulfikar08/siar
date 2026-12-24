@@ -1,4 +1,6 @@
-//! Read-only content calendar at /app: one static HTML page plus one JSON endpoint.
+//! Content calendar at /app: one static HTML page, one JSON endpoint and media downloads. Its only
+//! write is marking a post on a manual account as posted or skipped (manual.rs); it cannot publish,
+//! edit or delete anything.
 //! Sign-in takes SIAR_API_TOKEN once and leaves a cookie derived from it, so rotating the token
 //! signs everyone out.
 
@@ -38,6 +40,34 @@ fn signed_in(req: &Request) -> bool {
     let prefix = format!("{COOKIE}=");
     let got = raw.split(';').map(str::trim).find_map(|c| c.strip_prefix(&prefix)).unwrap_or("");
     same(got, &session_value())
+}
+
+/// The staged file behind /app/media/<id>, to save on the owner's phone. Same origin, unlike an R2
+/// URL, so the browser downloads it instead of opening it.
+pub fn download(req: &Request, path: &str) -> Option<Response<std::fs::File>> {
+    let id = path.strip_prefix("/app/media/")?;
+    if *req.method() != Method::Get || !signed_in(req) {
+        return None;
+    }
+    let m = crate::media::get_media(id).ok()?;
+    let file = crate::media::local_file(&m).ok()?;
+    let f = std::fs::File::open(&file.path).ok()?;
+    Some(
+        Response::from_file(f)
+            .with_chunked_threshold(usize::MAX)
+            .with_header(header("content-type", &m.mime))
+            .with_header(header("content-disposition", &format!("attachment; filename=\"{}\"", m.filename)))
+            .with_header(header("x-content-type-options", "nosniff"))
+            .with_header(header("cache-control", "private, max-age=3600")),
+    )
+}
+
+/// SameSite=Strict keeps other sites out, but sibling subdomains count as the same site. A JSON body
+/// forces a CORS preflight, which siar never grants, and browsers also say where a request came from.
+fn from_the_page(req: &Request) -> bool {
+    let get = |k: &'static str| req.headers().iter().find(|h| h.field.equiv(k)).map(|h| h.value.as_str().to_ascii_lowercase());
+    get("content-type").is_some_and(|v| v.split(';').next().unwrap_or("").trim() == "application/json")
+        && get("sec-fetch-site").is_none_or(|v| v == "same-origin")
 }
 
 fn cookie(value: &str, max_age: i64) -> String {
@@ -97,7 +127,7 @@ pub fn handle(req: &mut Request, path: &str, query: &str, method: &Method) -> Re
         return redirect(cookie("", 0));
     }
     if !signed_in(req) {
-        return if path == "/app/api/posts" {
+        return if path.starts_with("/app/api/") {
             json_resp(&serde_json::json!({ "error": "signed out" }), 401)
         } else {
             html(login(""), 200)
@@ -117,6 +147,18 @@ pub fn handle(req: &mut Request, path: &str, query: &str, method: &Method) -> Re
             match crate::posts::calendar_data(from, to) {
                 Ok(v) => json_resp(&v, 200).with_header(header("cache-control", "no-store")),
                 Err(e) => json_resp(&serde_json::json!({ "error": e.to_string() }), 500),
+            }
+        }
+        "/app/api/manual" if *method == Method::Post => {
+            if !from_the_page(req) {
+                return json_resp(&serde_json::json!({ "error": "send JSON from the calendar page" }), 403);
+            }
+            let mut body = String::new();
+            let _ = req.as_reader().take(64 * 1024).read_to_string(&mut body);
+            let parsed = serde_json::from_str(&body).map_err(crate::util::Error::from);
+            match parsed.and_then(|b| crate::manual::web_action(&b)) {
+                Ok(v) => json_resp(&v, 200).with_header(header("cache-control", "no-store")),
+                Err(e) => json_resp(&serde_json::json!({ "error": e.to_string() }), 400),
             }
         }
         _ => Response::from_string("Not found").with_status_code(404),

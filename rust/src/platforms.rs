@@ -82,6 +82,7 @@ pub fn platform_info(id: &str) -> Result<Value> {
         .set("options", m["options"].clone())
         .set("analytics", m["analytics"].clone())
         .set("delete", m["delete"].clone())
+        .defined("manual", m.get("manual"))
         .build())
 }
 

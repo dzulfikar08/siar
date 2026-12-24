@@ -30,6 +30,7 @@
    "account": true
   },
   "delete": true,
+  "manual": "connect_account with mode \"manual\" and the handle: no API keys; siar schedules, the owner posts by hand (mark_posted, skip_post)",
   "caps": {
    "refresh": true,
    "posts": false,

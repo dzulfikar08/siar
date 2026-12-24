@@ -1,6 +1,6 @@
 # <img src="docs/img/icon.svg" width="40" height="40" alt="" align="top"> siar
 
-A social media scheduler driven by agents: an MCP server and a CLI, plus a read-only calendar page. Claude Code, Cursor or any agent writes, validates, schedules and publishes posts, and reads the numbers back.
+A social media scheduler driven by agents: an MCP server and a CLI, plus a calendar page. Claude Code, Cursor or any agent writes, validates, schedules and publishes posts, and reads the numbers back.
 
 ![Claude Code schedules one post to X, Threads and LinkedIn with the siar CLI: list-accounts, validate-post, schedule-post](docs/img/demo.gif)
 
@@ -31,7 +31,7 @@ Everything else in the table below is implemented from the platforms' API docs a
 
 | Platform | Connect | Text / media | Analytics |
 |---|---|---|---|
-| X | OAuth 2 (PKCE) | 280 (25k with `long`), 4 images or 1 video, threads | post + account |
+| X | OAuth 2 (PKCE), or [by hand](#posting-by-hand-x) without the API | 280 (25k with `long`), 4 images or 1 video, threads | post + account |
 | LinkedIn profile | OAuth | 3000, images, video, **PDF carousel** | post |
 | LinkedIn Company Page | OAuth | same | post + followers |
 | Instagram | Instagram Login (no Facebook Page needed) | posts, carousels (10), reels, **trial reels**, stories, collabs, AI label, reel cover, first comment | post + account |
@@ -55,9 +55,10 @@ Everything else in the table below is implemented from the platforms' API docs a
 
 Medium stopped issuing integration tokens; existing ones still work.
 
-## Tools (51)
+## Tools (55)
 
 - **Posting:** `list_platforms`, `connect_account`, `list_accounts`, `check_account`, `disconnect_account`, `account_info`, `stage_media`, `list_media`, `delete_media`, `validate_post`, `create_draft`, `schedule_post`, `publish_now`, `update_post`, `list_posts`, `get_post`, `retry_post`, `cancel_post`, `bulk_posts`, `delete_post`, `delete_published`, `get_publishing_limits`, `status`
+- **Posting by hand:** `mark_posted`, `skip_post`, `record_metrics` (see [below](#posting-by-hand-x))
 - **Labels and bulk changes:** every post can carry an internal `product` and `campaign` label (never published; set on `create_draft`, `schedule_post` or `update_post`, lower case). `list_posts` filters by them (`none` = unlabelled) and `full: true` returns whole texts instead of 200-character previews. `update_post` with `at: null` puts a scheduled post back to a draft. `bulk_posts` drafts or cancels everything matching a product, campaign, account or time window; it is a dry run unless you pass `dry_run: false`.
 - **Numbers:** `post_analytics`, `post_performance` (x usual), `post_metric_history`, `account_analytics`, `list_account_posts` (includes posts made in the app), `list_stories`, `best_times`
 - **Comments** (Instagram, Threads, Facebook, YouTube): `list_comments`, `reply_to_comment`, `hide_comment`, `like_comment`, `delete_comment`, `set_comment_status`
@@ -95,6 +96,21 @@ A post has one text, media and options, and one target per account. A target can
 
 Times are ISO 8601 and must carry an offset (`2026-11-17T08:00:00+07:00`); siar refuses ambiguous local times.
 
+## Posting by hand (X)
+
+The X API costs money. A **manual** account needs only its handle: siar plans, checks and schedules the posts, and you publish them yourself. siar makes no X API calls for it, and does not automate or scrape the website.
+
+```sh
+siar connect-account --platform x --mode manual --handle yourname   # no @: the CLI reads @name as a file
+```
+
+1. Draft and schedule as usual: limits, threads, labels and the calendar work the same.
+2. When a post is due it becomes `ready` (shown as "ready to post"). It waits there; it is never published, retried or marked failed.
+3. Open `/app` on your phone. Ready posts are at the top, whatever their date. Open one, save the media, and tap **Open X with the text**. That link cannot attach media, so add the saved file in X. For a thread, it fills in part 1; copy the other parts one by one.
+4. Tap **Mark as posted** (paste the post's link if you like) or **Skip**. An agent can do the same with `mark_posted` and `skip_post`.
+
+`schedule_post` with a new time postpones a ready post. siar cannot fetch numbers for these posts; `record_metrics` saves the ones you read in the app. siar has no reminders yet: `status` lists the waiting posts under `ready_to_post`. A post can target manual and API accounts together; it stays `ready` until the manual part is done.
+
 ## Run
 
 ```sh
@@ -118,7 +134,7 @@ siar serve                     # behind Caddy/nginx at SIAR_PUBLIC_URL
 claude mcp add --transport http siar https://siar.example.com/mcp --header "Authorization: Bearer $SIAR_API_TOKEN"
 ```
 
-`serve` also has a read-only content calendar at `$SIAR_PUBLIC_URL/app`: month and list views of every post, filtered by account, and a preview of each target as its platform shows it (Instagram, Threads, LinkedIn, YouTube, X), with images, carousels and a video player. Sign in with `SIAR_API_TOKEN`; it sets one cookie derived from the token, so rotating the token signs the browser out. It is one HTML file with no dependencies (`rust/web/calendar.html`), compiled into the binary.
+`serve` also has a content calendar at `$SIAR_PUBLIC_URL/app`: month and list views of every post, filtered by account, and a preview of each target as its platform shows it (Instagram, Threads, LinkedIn, YouTube, X), with images, carousels and a video player. Sign in with `SIAR_API_TOKEN`; it sets one cookie derived from the token, so rotating the token signs the browser out. The page cannot publish, edit or delete; its only write is marking a post on a [manual account](#posting-by-hand-x) as posted or skipped, and it needs that cookie (`SameSite=Strict`) and a same-origin JSON request. It is one HTML file with no dependencies (`rust/web/calendar.html`), compiled into the binary.
 
 If you run both against one data directory, set `SIAR_SCHEDULER=off` on the stdio one. Claims are atomic either way.
 
@@ -168,7 +184,7 @@ Platform reviews still apply: TikTok apps post as `SELF_ONLY` until audited, Lin
 
 ```sh
 cd rust
-cargo test        # vault, Schnorr vectors, counting, MCP protocol, an end-to-end publish against a fake webhook
+cargo test        # manual posting, vault, Schnorr vectors, counting, MCP protocol, an end-to-end publish against a fake webhook
 cargo fmt --check
 ```
 

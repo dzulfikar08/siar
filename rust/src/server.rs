@@ -58,7 +58,7 @@ fn privacy() -> String {
 <p>Data is not shared with third parties. Content is sent only to the platform it is published on (for example YouTube for videos uploaded to a YouTube channel). Media files are staged in the operator's own Cloudflare R2 storage so platforms can fetch them.</p>
 
 <h2>Cookies</h2>
-<p>siar has no web interface for end users and stores no cookies on your device. The owner's read-only calendar at /app sets one sign-in cookie, for the owner only.</p>
+<p>siar has no web interface for end users and stores no cookies on your device. The owner's calendar at /app sets one sign-in cookie, for the owner only.</p>
 
 <h2>Retention and deletion</h2>
 <p>Tokens are kept while an account is connected and deleted when it is disconnected. Statistics refreshed from YouTube are updated or deleted within 30 days. To have any stored data deleted, email <a href=\"mailto:{contact}\">{contact}</a>; requests are handled within 7 days.</p>
@@ -214,6 +214,10 @@ fn route(mut req: Request) {
     let method = req.method().clone();
 
     if let Some(r) = icon_resp(&path) {
+        let _ = req.respond(r);
+        return;
+    }
+    if let Some(r) = crate::ui::download(&req, &path) {
         let _ = req.respond(r);
         return;
     }
