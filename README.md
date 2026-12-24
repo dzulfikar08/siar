@@ -109,7 +109,9 @@ siar connect-account --platform x --mode manual --handle yourname   # no @: the 
 3. Open `/app` on your phone. Ready posts are at the top, whatever their date. Open one, save the media, and tap **Open X with the text**. That link cannot attach media, so add the saved file in X. For a thread, it fills in part 1; copy the other parts one by one.
 4. Tap **Mark as posted** (paste the post's link if you like) or **Skip**. An agent can do the same with `mark_posted` and `skip_post`.
 
-`schedule_post` with a new time postpones a ready post. siar cannot fetch numbers for these posts; `record_metrics` saves the ones you read in the app. siar has no reminders yet: `status` lists the waiting posts under `ready_to_post`. A post can target manual and API accounts together; it stays `ready` until the manual part is done.
+`schedule_post` with a new time postpones a ready post. siar cannot fetch numbers for these posts; `record_metrics` saves the ones you read in the app. `status` lists the waiting posts under `ready_to_post`. A post can target manual and API accounts together; it stays `ready` until the manual part is done.
+
+**Reminders (optional):** siar can send you a Telegram message with a link to each post that becomes ready. Create a bot with @BotFather, send it any message, and set `SIAR_REMINDER_TELEGRAM_TOKEN` and `SIAR_REMINDER_TELEGRAM_CHAT` (your numeric chat id). A failed reminder is tried again until the post is marked as posted or skipped.
 
 ## Run
 

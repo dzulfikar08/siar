@@ -2,6 +2,8 @@
 //! One test function, because the config, database and environment are process-wide.
 
 use serde_json::{json, Value};
+use std::io::Read;
+
 use siar::util::{iso, now};
 
 fn call(name: &str, args: Value) -> Result<Value, String> {
@@ -302,6 +304,47 @@ fn manual_posting() {
     let skip = json!({ "post_id": old, "account_id": x, "action": "skip" }).to_string();
     assert_eq!(http.post("/app/api/manual", &[c, js], &skip).0, 200);
     assert_eq!(get(&old)["status"], "cancelled");
+
+    // ---------- reminders ----------
+    assert_eq!(siar::manual::send_reminders().unwrap(), 0, "off by default, and nothing was queued while off");
+    let bot = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let bot_port = bot.server_addr().to_ip().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel::<(String, Value)>();
+    std::thread::spawn(move || {
+        for (i, mut req) in bot.incoming_requests().enumerate() {
+            let mut body = String::new();
+            let _ = req.as_reader().read_to_string(&mut body);
+            tx.send((req.url().to_string(), serde_json::from_str(&body).unwrap())).unwrap();
+            // The first call fails.
+            let (code, out) = if i == 0 { (502, "busy") } else { (200, "{\"ok\":true,\"result\":{}}") };
+            let _ = req.respond(tiny_http::Response::from_string(out).with_status_code(code));
+        }
+    });
+    std::env::set_var("SIAR_TELEGRAM_BASE", format!("http://127.0.0.1:{bot_port}"));
+    std::env::set_var("SIAR_REMINDER_TELEGRAM_TOKEN", "123:secret");
+    std::env::set_var("SIAR_REMINDER_TELEGRAM_CHAT", "55");
+    let r1 = due(json!({ "content": "z".repeat(270), "media_ids": [media], "targets": [x], "options": { "x": { "thread": ["two"] } } }));
+    let gone = due(json!({ "content": "posted before the reminder", "targets": [x] }));
+    siar::posts::claim_due(10).unwrap();
+    call("mark_posted", json!({ "post_id": gone })).unwrap();
+    let e = siar::manual::send_reminders().unwrap_err().to_string();
+    assert!(e.contains("502") && !e.contains("secret"), "{e}");
+    assert_eq!(get(&r1)["status"], "ready", "a failed reminder does not touch the post");
+    assert_eq!(siar::manual::send_reminders().unwrap(), 1, "sent on the next try");
+    assert_eq!(siar::manual::send_reminders().unwrap(), 0, "once");
+    let calls: Vec<(String, Value)> = rx.try_iter().collect();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].0, "/bot123:secret/sendMessage");
+    assert_eq!(calls[1].1["chat_id"], "55");
+    let text = calls[1].1["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Ready to post on X (@Dev_One)") || text.starts_with("Ready to post on X (@dev_one)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Thread of 2 parts") && text.contains("Media files: 1") && text.ends_with(&format!("/app#{r1}")),
+        "{text}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

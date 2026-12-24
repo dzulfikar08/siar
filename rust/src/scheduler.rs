@@ -61,6 +61,8 @@ pub fn start(mode: &str) {
     if dry {
         return;
     }
+    // Tell the owner about posts that became ready to post by hand.
+    every(30_000, 2_000, "reminders", || crate::manual::send_reminders().map(|_| ()));
     // Automation replies and DMs waiting for their human-like delay.
     every(5_000, 1000, "jobs", || crate::automations::run_jobs(20).map(|_| ()));
     // Comments and DMs for accounts with automations (webhooks make DMs instant; this is the fallback).
